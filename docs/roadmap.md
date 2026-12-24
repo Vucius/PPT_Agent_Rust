@@ -1,7 +1,7 @@
 # PPT_Agent_Rust Development Roadmap
 
-> 版本 1.0 · 2026-07-15
-> 基于 execution_plan.md §25 与实际代码审计
+> 版本 2.0 · 2026-07-26
+> 基于 execution_plan.md §25、实际代码审计、Phase D/E 执行计划
 
 ---
 
@@ -38,10 +38,10 @@ gantt
     Processors + Renderers 补全          :done, pc, after pb, 14d
 
     section Phase D — LLM + 测试
-    LLM Providers 扩展 + 单元测试        :pd, after pc, 14d
+    LLM Providers 集成 + 测试体系        :active, pd, after pc, 14d
 
     section Phase E — 产品打磨
-    性能优化 + 打包发布                  :pe, after pd, 14d
+    推理重构 + 存储补全 + 体验增强        :pe, after pd, 14d
 ```
 
 ---
@@ -95,13 +95,13 @@ gantt
 | 交付物 | 状态 |
 |--------|------|
 | `pdf_agent_inference` crate 骨架 | ✅ |
-| `LayoutPredictor` (LayoutProvider trait 实现, Stub) | ✅ |
-| `OcrPredictor` (OcrProvider trait 实现, Stub) | ✅ |
+| `LayoutPredictor` (已升级为真实 ONNX Segformer 推理) | ✅ |
+| `OcrPredictor` (OcrProvider trait 实现) | ✅ |
 | `OcrService` / `LayoutService` 包装服务 | ✅ |
 | `TextDocumentBuilder` 中的 OCR 降级逻辑 | ✅ |
 | UI + CLI 端注册与校验 | ✅ |
 
-> ⚠️ 当前 LayoutPredictor 和 OcrPredictor 为 Stub 实现，返回空/mock 数据。后续需接入真实 ONNX 模型。
+> ℹ️ `LayoutPredictor` 已包含真实 ONNX 推理实现（Segformer 1024×1024、ImageNet 归一化、32×32 网格后处理）。但代码内联程度高，需在 Phase E 中重构。
 
 ---
 
@@ -124,34 +124,22 @@ gantt
 | `DbConnection::increment_tokens_used` 配额记录 | ✅ |
 | Settings 页面 (LLM 配置 + OCR 模式) | ✅ |
 
-> ✅ Diff 预览已集成 `similar` 库，实现红绿行级背景色对比渲染。
-
 ---
 
 ## Phase A：App 层组件化重构 ✅ 已完成
 
 **目标**：将 app.rs 26KB 单体文件按 execution_plan §20 拆分为组件化目录结构。
 
-**优先级：🔴 高** — 为后续所有功能开发奠定可维护性基础。
+| 任务 | 状态 |
+|------|------|
+| 提取 `commands/` (file / conversion / llm / settings) | ✅ |
+| 提取 `subscriptions/job_events.rs` | ✅ |
+| 创建 `panes/` (pdf_pane / markdown_pane / diff_pane) | ✅ |
+| 填充 `components/` (toolbar / feedback_box / progress_view / status_bar) | ✅ |
+| 提取 `update_handler.rs` | ✅ |
+| 精简 `app.rs` 至 ~120 行骨架 | ✅ |
 
-| 任务 | 预计工作量 | 状态 |
-|------|-----------|------|
-| 提取 `commands/file_commands.rs` (PDF 打开/渲染) | 2h | ✅ |
-| 提取 `commands/conversion_commands.rs` (转换启动) | 2h | ✅ |
-| 提取 `commands/llm_commands.rs` (LLM 反馈) | 2h | ✅ |
-| 提取 `commands/settings_commands.rs` (配置存储) | 1h | ✅ |
-| 提取 `subscriptions/job_events.rs` (JobEventsRecipe) | 1h | ✅ |
-| 创建 `panes/pdf_pane.rs` (从 main_tab 提取) | 2h | ✅ |
-| 创建 `panes/markdown_pane.rs` (从 main_tab 提取) | 2h | ✅ |
-| 创建 `panes/diff_pane.rs` | 2h | ✅ |
-| 填充 `components/toolbar.rs` | 1h | ✅ |
-| 填充 `components/feedback_box.rs` | 1h | ✅ |
-| 填充 `components/progress_view.rs` | 1h | ✅ |
-| 填充 `components/status_bar.rs` | 1h | ✅ |
-| 提取 `update_handler.rs` (update 逻辑委托) | 1h | ✅ |
-| 精简 `app.rs` 至 ~120 行骨架 | 1h | ✅ |
-
-**验收标准**：`cargo check` 通过 ✅，功能不回退 ✅，`app.rs` < 200 行 ✅（实际 ~115 行）。
+**验收**：`cargo check` 通过 ✅，`app.rs` ~115 行 ✅
 
 ---
 
@@ -159,74 +147,93 @@ gantt
 
 **目标**：实现真正的红绿 Diff 对比视图和文件导出功能。
 
-| 任务 | 预计工作量 | 状态 |
-|------|-----------|------|
-| `panes/diff_pane.rs` 集成 `similar` 库行级 diff | 3h | ✅ |
-| Diff 视图红绿行背景色渲染 | 2h | ✅ |
-| 导出 Markdown 到文件 (rfd SaveFileDialog) | 2h | ✅ |
-| 导出 JSON (Document AST 序列化) | 1h | ✅ |
-| 打开输出文件夹 (opener crate) | 1h | ✅ |
-| 底部工具栏导出按钮组 | 1h | ✅ |
-
-**验收标准**：LLM 返回补丁后显示红绿 Diff ✅，Accept/Reject 正常工作 ✅，MD/JSON 可导出到磁盘 ✅。
+| 任务 | 状态 |
+|------|------|
+| `panes/diff_pane.rs` 集成 `similar` 库行级 diff | ✅ |
+| Diff 视图红绿行背景色渲染 | ✅ |
+| 导出 Markdown / JSON 到文件 (rfd SaveFileDialog) | ✅ |
+| 打开输出文件夹 (opener crate) | ✅ |
+| 底部工具栏导出按钮组 | ✅ |
 
 ---
 
-## Phase C：处理器与渲染器扩展
+## Phase C：处理器与渲染器扩展 ✅ 已完成
 
 **目标**：补全 execution_plan 规划的 Processors 和 Renderers。
 
+| 任务 | 状态 |
+|------|------|
+| `JsonRenderer` | ✅ |
+| `HtmlRenderer` | ✅ |
+| `OrderProcessor` (阅读顺序重排) | ✅ |
+| `BlockRelabelProcessor` (Block 类型二次判定) | ✅ |
+| `EquationProcessor` (公式块 + LaTeX unwrap) | ✅ |
+| `TocProcessor` (目录生成) | ✅ |
+| `TableMergeProcessor` (跨页表格合并) | ✅ |
+| `LlmSimpleMetaProcessor` (LLM 元批处理器) | ✅ |
+| `DebugProcessor` (调试输出) | ✅ |
+
+---
+
+## Phase D：LLM Providers 集成 + 测试体系 🔄 进行中
+
+> 📄 详细执行计划：[phase-d-execution-plan.md](phase-d-execution-plan.md)
+
+**目标**：将 LLM providers 完全集成到 App，建立 Prompt 模板和测试体系。
+
+| 任务 | 状态 | 备注 |
+|------|------|------|
+| `providers/openai.rs` 真实 HTTP 实现 | ✅ | |
+| `providers/gemini.rs` | ✅ | |
+| `providers/anthropic.rs` | ✅ | |
+| `providers/ollama.rs` | ✅ | |
+| `provider_factory.rs` (运行时切换) | ☐ | |
+| `retry.rs` (指数退避重试) | ☐ | |
+| `request.rs` / `response.rs` | ☐ | |
+| `prompt/block_fix.rs` | ☐ | |
+| `prompt/table_merge.rs` | ☐ | |
+| `prompt/math_fix.rs` | ☐ | |
+| `prompt/text_rewrite.rs` | ☐ | |
+| `components/provider_selector.rs` | ☐ | |
+| `components/api_key_editor.rs` | ☐ | |
+| `state/settings_state.rs` | ☐ | |
+| `state/preview_state.rs` | ☐ | |
+| 单元测试: schema 模块 | ☐ | |
+| 单元测试: processors (每个至少 2 case) | ☐ | |
+| 单元测试: renderers (Markdown 快照) | ☐ | |
+| 单元测试: llm (prompt + retry) | ☐ | |
+| 单元测试: storage (db + repos) | ☐ | |
+| 集成测试: 端到端 PDF → Markdown | ☐ | |
+
+---
+
+## Phase E：产品打磨与发布 ☐ 未开始
+
+> 📄 详细执行计划：[phase-e-execution-plan.md](phase-e-execution-plan.md)
+
+**目标**：模块重构、存储补全、体验增强、跨平台构建。
+
 | 任务 | 优先级 | 状态 |
 |------|--------|------|
-| `JsonRenderer` (Output = serde_json::Value) | P1 | ✅ |
-| `OrderProcessor` (阅读顺序重排) | P2 | ✅ |
-| `BlockRelabelProcessor` (Block 类型二次判定) | P2 | ✅ |
-| `EquationProcessor` (公式块 + LaTeX unwrap) | P2 | ✅ |
-| `TocProcessor` (目录生成) | P3 | ✅ |
-| `TableMergeProcessor` (跨页表格合并 + LLM 验证) | P3 | ✅ |
-| `HtmlRenderer` (Output = String) | P3 | ✅ |
-| `LlmSimpleMetaProcessor` (LLM 元批处理器) | P3 | ✅ |
-| `DebugProcessor` (调试输出) | P3 | ✅ |
-
----
-
-## Phase D：LLM Providers 扩展 + 测试
-
-**目标**：支持多家 LLM 提供商，建立测试体系。
-
-| 任务 | 状态 |
-|------|------|
-| 将 `OpenAiLlmService` 移至 `providers/openai.rs` | ☐ |
-| 新增 `providers/gemini.rs` (Gemini API) | ☐ |
-| 新增 `providers/ollama.rs` (本地 Ollama) | ☐ |
-| 新增 `providers/anthropic.rs` (Claude API) | ☐ |
-| Provider 选择器 UI (PickList / 下拉框) | ☐ |
-| API Key 管理列表 (多 Key 表格 UI) | ☐ |
-| 单元测试: schema 模块 (Block/Page/Document) | ☐ |
-| 单元测试: processors (每个 Processor 至少 2 case) | ☐ |
-| 单元测试: renderers (Markdown 快照测试) | ☐ |
-| 集成测试: 端到端 PDF → Markdown (tests/fixtures/) | ☐ |
-
----
-
-## Phase E：产品打磨与发布
-
-**目标**：性能优化、跨平台打包、用户体验完善。
-
-| 任务 | 状态 |
-|------|------|
-| ONNX 真实模型替换 Stub (LayoutPredictor / OcrPredictor) | ☐ |
-| 模型惰性加载 + RAII Drop 释放显存 | ☐ |
-| 页面缩略图缓存 + OCR 结果缓存 | ☐ |
-| 双通道 DPI 管道优化 (96 DPI + 192 DPI) | ☐ |
-| 页面范围转换 (All / Current / Custom) | ☐ |
-| 左右面板滚动同步 | ☐ |
-| 可折叠日志控制台 (tracing 集成) | ☐ |
-| 智能费用预估 (转换前 Token 估算) | ☐ |
-| 文件拖放 (Drag & Drop) 支持 | ☐ |
-| 窗口大小记忆 + 最近打开文件 | ☐ |
-| 跨平台构建脚本 (Windows / macOS / Linux) | ☐ |
-| README.md 完善 (安装/使用/截图) | ☐ |
+| SQL migrations 实现 | P1 | ☐ |
+| Storage models/ 类型定义 | P1 | ☐ |
+| Storage repositories 补全 (settings / quota) | P1 | ☐ |
+| Inference 模块拆分 (model_manager / image_preprocess / tensor / ort_session) | P1 | ☐ |
+| Inference types/ 目录补全 | P2 | ☐ |
+| PDF page_cache + text_normalizer + page_image | P2 | ☐ |
+| Core builders 拆分 (layout / line / ocr / structure) | P2 | ☐ |
+| Core schema 扩展 (table.rs / equation.rs) | P2 | ☐ |
+| Core extractors 补全 (traits + schema_extractor) | P3 | ☐ |
+| Core runtime 扩展 (worker_pool / progress_reporter) | P3 | ☐ |
+| Core config 拆分 (app / pipeline / model) | P3 | ☐ |
+| App 文件拖放 | P2 | ☐ |
+| App 左右面板滚动同步 | P3 | ☐ |
+| App 可折叠日志面板 | P3 | ☐ |
+| App 智能费用预估 | P3 | ☐ |
+| App 页面范围转换 | P2 | ☐ |
+| App 窗口大小记忆 | P3 | ☐ |
+| README 完善 | P2 | ☐ |
+| 跨平台构建脚本 | P3 | ☐ |
 
 ---
 
@@ -237,9 +244,14 @@ gantt
 | ~~`app.rs` 单体文件 26KB~~ → 已精简至 ~115 行 | ✅ 已清除 | Phase A |
 | ~~`components/` 目录为空~~ → 含 toolbar / feedback_box / progress_view / status_bar | ✅ 已清除 | Phase A |
 | ~~`panes/` 目录不存在~~ → 含 pdf_pane / markdown_pane / diff_pane | ✅ 已清除 | Phase A |
-| LLM `providers/` 目录为空，适配器内联在 `service.rs` | 🟡 中 | Phase D |
 | ~~Diff 预览为纯文本展示~~ → 已集成 `similar` 库 + 红绿行背景色 | ✅ 已清除 | Phase B |
-| Inference Predictors 为 Stub，未接入真实 ONNX 模型 | 🟡 中 | Phase E |
+| ~~`docs/` 空壳~~ → 7 篇设计文档 + 2 篇执行计划已完成 | ✅ 已清除 | — |
+| `AppState` 被定义但未使用，状态平铺在 `App` struct | 🔴 高 | Phase D |
+| LLM `prompt/` 目录为空 | 🟡 中 | Phase D |
+| LLM 缺 `retry.rs` / `request.rs` / `response.rs` | 🟡 中 | Phase D |
+| Inference 代码内联程度高，未按设计拆分 | 🟡 中 | Phase E |
+| `migrations/` 空目录，Schema 管理缺失 | 🟡 中 | Phase E |
+| `storage/models/` 空目录 | 🟡 中 | Phase E |
+| `extractors/` 空目录 | 🟢 低 | Phase E |
 | 无任何测试代码 | 🟡 中 | Phase D |
-| ~~`docs/` 空壳~~ → 7 篇设计文档已完成 | ✅ 已清除 | — |
-| `README.md` 仅 2 行 | 🟢 低 | Phase E |
+| `README.md` 内容不完善 | 🟢 低 | Phase E |

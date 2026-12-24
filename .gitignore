@@ -6,11 +6,13 @@ Cargo.lock
 # ===== ONNX / ML Models =====
 # 模型文件体积大，不提交到 Git
 models/**/*.onnx
+models/**/*.onnx.data
 models/**/*.bin
 models/**/*.pt
 models/**/*.pth
 models/**/*.safetensors
 *.onnx
+*.onnx.data
 *.ort
 
 # ===== SQLite =====

@@ -43,3 +43,59 @@ impl Document {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::bbox::BBox;
+    use crate::schema::block::Block;
+    use crate::schema::block_type::BlockType;
+
+    fn make_test_doc() -> Document {
+        let b0 = Block::new("p0_b0".to_string(), BBox::new(0.0, 0.0, 10.0, 10.0), BlockType::Text, "First block".to_string(), vec![]);
+        let b1 = Block::new("p0_b1".to_string(), BBox::new(0.0, 10.0, 10.0, 20.0), BlockType::Heading1, "Second block".to_string(), vec![]);
+        let b2 = Block::new("p0_b2".to_string(), BBox::new(0.0, 20.0, 10.0, 30.0), BlockType::Text, "Third block".to_string(), vec![]);
+        let page = Page::new(0, 100.0, 200.0, vec![b0, b1, b2]);
+        Document::new("test.pdf".to_string(), vec![page])
+    }
+
+    #[test]
+    fn test_find_block_with_context() {
+        let doc = make_test_doc();
+
+        // First block: prev is None, next is b1
+        let (prev, target, next) = doc.find_block_with_context("p0_b0").unwrap();
+        assert!(prev.is_none());
+        assert_eq!(target.id, "p0_b0");
+        assert_eq!(next.unwrap().id, "p0_b1");
+
+        // Middle block: prev is b0, next is b2
+        let (prev, target, next) = doc.find_block_with_context("p0_b1").unwrap();
+        assert_eq!(prev.unwrap().id, "p0_b0");
+        assert_eq!(target.id, "p0_b1");
+        assert_eq!(next.unwrap().id, "p0_b2");
+
+        // Last block: prev is b1, next is None
+        let (prev, target, next) = doc.find_block_with_context("p0_b2").unwrap();
+        assert_eq!(prev.unwrap().id, "p0_b1");
+        assert_eq!(target.id, "p0_b2");
+        assert!(next.is_none());
+
+        // Non-existent block
+        assert!(doc.find_block_with_context("non_existent").is_none());
+    }
+
+    #[test]
+    fn test_update_block_text() {
+        let mut doc = make_test_doc();
+
+        let ok = doc.update_block_text("p0_b1", "Updated Heading");
+        assert!(ok);
+
+        let (_, target, _) = doc.find_block_with_context("p0_b1").unwrap();
+        assert_eq!(target.text, "Updated Heading");
+
+        let fail = doc.update_block_text("invalid_id", "New text");
+        assert!(!fail);
+    }
+}

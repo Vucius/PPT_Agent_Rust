@@ -283,7 +283,14 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         }
 
         Message::LlmProviderChanged(prov) => {
-            app.config.llm.provider = prov;
+            app.config.llm.provider = prov.clone();
+            let default_url = crate::components::default_base_url_for_provider(&prov);
+            if !default_url.is_empty() {
+                app.config.llm.base_url = default_url.to_string();
+            }
+            app.api_key = pdf_agent_storage::KeyringStore::new()
+                .get_api_key(&prov)
+                .unwrap_or_default();
             Command::none()
         }
 

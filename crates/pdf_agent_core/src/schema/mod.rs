@@ -6,6 +6,8 @@ pub mod document;
 pub mod line;
 pub mod page;
 pub mod span;
+pub mod table;
+pub mod equation;
 
 pub use bbox::BBox;
 pub use block::Block;
@@ -15,3 +17,5 @@ pub use document::Document;
 pub use line::Line;
 pub use page::Page;
 pub use span::Span;
+pub use table::{TableCell, TableStructure};
+pub use equation::EquationStructure;

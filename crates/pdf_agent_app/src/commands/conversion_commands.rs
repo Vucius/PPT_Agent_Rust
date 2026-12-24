@@ -28,15 +28,12 @@ pub fn start_conversion_cmd(
             let layout_service = Arc::new(pdf_agent_core::providers::traits::LayoutService::new(layout_predictor));
             registry.register(layout_service);
 
-            let llm_service: Arc<dyn pdf_agent_core::providers::traits::LlmService> = if config.llm.provider == "mock" {
-                Arc::new(pdf_agent_llm::MockLlmService)
-            } else {
-                Arc::new(pdf_agent_llm::OpenAiLlmService::new(
-                    api_key,
-                    config.llm.base_url.clone(),
-                    config.llm.model_name.clone(),
-                ))
-            };
+            let llm_service = pdf_agent_llm::create_llm_service(
+                &config.llm.provider,
+                api_key,
+                config.llm.base_url.clone(),
+                config.llm.model_name.clone(),
+            );
             let llm_service_wrapper = Arc::new(pdf_agent_core::providers::traits::LlmServiceWrapper::new(llm_service));
             registry.register(llm_service_wrapper);
 

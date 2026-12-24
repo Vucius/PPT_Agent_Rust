@@ -38,6 +38,10 @@ impl Application for App {
     type Flags = ();
 
     fn new(_flags: Self::Flags) -> (Self, Command<Self::Message>) {
+        let config = pdf_agent_core::config::PipelineConfig::default();
+        let api_key = pdf_agent_storage::KeyringStore::new()
+            .get_api_key(&config.llm.provider)
+            .unwrap_or_default();
         (
             Self {
                 route: Route::Main,
@@ -57,8 +61,8 @@ impl Application for App {
                 patch_preview: None,
                 history: Vec::new(),
                 history_index: 0,
-                config: pdf_agent_core::config::PipelineConfig::default(),
-                api_key: String::new(),
+                config,
+                api_key,
             },
             Command::none(),
         )

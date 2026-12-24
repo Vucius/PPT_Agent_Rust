@@ -5,7 +5,10 @@ edition = "2021"
 
 [dependencies]
 pdf_agent_core = { path = "../pdf_agent_core" }
+pdf_agent_pdf = { path = "../pdf_agent_pdf" }
+serde = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
-
-
+image = { workspace = true }
+ort = { version = "2.0.0-rc.4", features = ["ndarray"] }
+ndarray = "0.17.2"

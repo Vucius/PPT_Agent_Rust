@@ -86,3 +86,27 @@ impl DbConnection {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_db_connection_in_memory() {
+        let db = DbConnection::new_in_memory().unwrap();
+        let tokens = db.get_tokens_used("2026-07-26").unwrap();
+        assert_eq!(tokens, 0);
+    }
+
+    #[test]
+    fn test_increment_tokens_used() {
+        let db = DbConnection::new_in_memory().unwrap();
+        let date = "2026-07-26";
+
+        db.increment_tokens_used(date, 500, 50000).unwrap();
+        assert_eq!(db.get_tokens_used(date).unwrap(), 500);
+
+        db.increment_tokens_used(date, 300, 50000).unwrap();
+        assert_eq!(db.get_tokens_used(date).unwrap(), 800);
+    }
+}

@@ -24,15 +24,12 @@ pub fn submit_feedback_cmd(
                     prev_text, target_text, next_text, feedback
                 );
                 
-                let llm_service: std::sync::Arc<dyn pdf_agent_core::providers::traits::LlmService> = if config.llm.provider == "mock" {
-                    std::sync::Arc::new(pdf_agent_llm::MockLlmService)
-                } else {
-                    std::sync::Arc::new(pdf_agent_llm::OpenAiLlmService::new(
-                        api_key,
-                        config.llm.base_url.clone(),
-                        config.llm.model_name.clone(),
-                    ))
-                };
+                let llm_service = pdf_agent_llm::create_llm_service(
+                    &config.llm.provider,
+                    api_key,
+                    config.llm.base_url.clone(),
+                    config.llm.model_name.clone(),
+                );
                 
                 let request = pdf_agent_core::providers::traits::LlmRequest {
                     system_prompt: Some(system_prompt.to_string()),

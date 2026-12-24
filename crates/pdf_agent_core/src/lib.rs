@@ -2,6 +2,7 @@ pub mod builders;
 pub mod config;
 pub mod context;
 pub mod error;
+pub mod extractors;
 pub mod pipeline;
 pub mod processors;
 pub mod providers;

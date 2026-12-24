@@ -38,3 +38,44 @@ impl BBox {
         x >= self.x0 && x <= self.x1 && y >= self.y0 && y <= self.y1
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bbox_width_height() {
+        let box1 = BBox::new(10.0, 20.0, 110.0, 70.0);
+        assert_eq!(box1.width(), 100.0);
+        assert_eq!(box1.height(), 50.0);
+    }
+
+    #[test]
+    fn test_bbox_merge() {
+        let box1 = BBox::new(0.0, 0.0, 10.0, 10.0);
+        let box2 = BBox::new(5.0, 5.0, 20.0, 30.0);
+        let merged = box1.merge(&box2);
+        assert_eq!(merged.x0, 0.0);
+        assert_eq!(merged.y0, 0.0);
+        assert_eq!(merged.x1, 20.0);
+        assert_eq!(merged.y1, 30.0);
+    }
+
+    #[test]
+    fn test_bbox_overlaps() {
+        let box1 = BBox::new(0.0, 0.0, 10.0, 10.0);
+        let box2 = BBox::new(5.0, 5.0, 15.0, 15.0);
+        let box3 = BBox::new(20.0, 20.0, 30.0, 30.0);
+        assert!(box1.overlaps(&box2));
+        assert!(!box1.overlaps(&box3));
+    }
+
+    #[test]
+    fn test_bbox_contains() {
+        let box1 = BBox::new(0.0, 0.0, 10.0, 10.0);
+        assert!(box1.contains(5.0, 5.0));
+        assert!(box1.contains(0.0, 0.0));
+        assert!(box1.contains(10.0, 10.0));
+        assert!(!box1.contains(15.0, 5.0));
+    }
+}

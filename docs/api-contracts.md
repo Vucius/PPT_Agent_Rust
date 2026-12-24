@@ -192,14 +192,21 @@ pub trait DocumentProcessor: Send + Sync {
 }
 ```
 
-**已实现的处理器:**
+**已实现的处理器 (Phase C 全部完成):**
 
-| 处理器                | name() 返回值          | 职责                    |
-| --------------------- | ---------------------- | ---------------------- |
-| `TableProcessor`      | `"table_processor"`    | 检测并标记表格块         |
-| `HeadingProcessor`    | `"heading_processor"`  | 基于字体大小推断标题级别 |
-| `ListProcessor`       | `"list_processor"`     | 检测并标记列表项         |
-| `LineMergeProcessor`  | `"line_merge"`         | 合并相邻的连续文本行     |
+| 序号 | 处理器                    | name() 返回值              | 职责                         |
+| ---- | ------------------------- | -------------------------- | ---------------------------- |
+| 1    | `DebugProcessor`          | `"debug"`                  | 调试信息输出                  |
+| 2    | `OrderProcessor`          | `"order"`                  | 阅读顺序重排                  |
+| 3    | `TableMergeProcessor`     | `"table_merge"`            | 跨页表格合并 + LLM 验证       |
+| 4    | `TableProcessor`          | `"table_processor"`        | 检测并标记表格块               |
+| 5    | `HeadingProcessor`        | `"heading_processor"`      | 基于字体大小推断标题级别        |
+| 6    | `TocProcessor`            | `"toc"`                    | 目录生成                      |
+| 7    | `EquationProcessor`       | `"equation"`               | 公式块识别与 LaTeX unwrap      |
+| 8    | `ListProcessor`           | `"list_processor"`         | 检测并标记列表项               |
+| 9    | `LineMergeProcessor`      | `"line_merge"`             | 合并相邻的连续文本行           |
+| 10   | `BlockRelabelProcessor`   | `"block_relabel"`          | Block 类型二次判定             |
+| 11   | `LlmSimpleMetaProcessor`  | `"llm_simple_meta"`        | LLM 元批处理器                |
 
 ---
 
@@ -223,10 +230,8 @@ pub trait DocumentRenderer {
 }
 ```
 
-**已实现:**
+**已实现 (Phase C 全部完成):**
 - `MarkdownRenderer` — `type Output = String`
-
-**待实现:**
 - `JsonRenderer` — `type Output = serde_json::Value`
 - `HtmlRenderer` — `type Output = String`
 
@@ -581,16 +586,25 @@ impl DocumentProvider for PdfProvider {
 ### 4.6 pdf_agent_inference Predictors
 
 ```rust
-/// Layout 版面检测器 (ONNX 模型)
-pub struct LayoutPredictor;
+/// Layout 版面检测器 (ONNX Segformer 模型)
+/// 已包含真实推理实现 (1024×1024 输入, ImageNet 归一化, 32×32 网格后处理)
+pub struct LayoutPredictor {
+    session: Mutex<Option<Session>>,
+}
 
 impl LayoutPredictor {
     pub fn new() -> Self;
+    /// 懒加载 ONNX 模型会话 (首次调用时从 models/layout/model.onnx 加载)
+    fn init_session(&self) -> Result<()>;
 }
 
 impl LayoutProvider for LayoutPredictor {
-    /// 当前为 Stub 实现，返回空列表
-    /// 后续接入 ONNX Runtime 后返回检测到的 Block 列表
+    /// 真实 ONNX 推理实现
+    /// 1. 图片解码为 RGB → 缩放到 1024×1024
+    /// 2. ImageNet 归一化 (mean=[0.485,0.456,0.406], std=[0.229,0.224,0.225])
+    /// 3. 运行 Segformer 推理
+    /// 4. 32×32 网格 argmax 后处理
+    /// 5. 类别映射 (Blank/Caption/Footnote/Formula/ListItem/...)
     fn detect_layout(&self, page_image: &[u8], width: u32, height: u32) -> Result<Vec<Block>>;
 }
 

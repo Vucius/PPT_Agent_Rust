@@ -1,10 +1,11 @@
+use crate::components::{api_key_editor, provider_selector};
 use crate::message::Message;
 use crate::theme::BOLD_FONT;
 use iced::widget::{button, column, row, text, text_input, Space};
 use iced::{Element, Length};
 use pdf_agent_core::config::PipelineConfig;
 
-pub fn view(config: &PipelineConfig, api_key: &str) -> Element<'static, Message> {
+pub fn view<'a>(config: &'a PipelineConfig, api_key: &'a str) -> Element<'a, Message> {
     let title = text("Settings").size(28).font(BOLD_FONT);
 
     // LLM Section
@@ -12,13 +13,7 @@ pub fn view(config: &PipelineConfig, api_key: &str) -> Element<'static, Message>
         text("LLM Configuration").size(20).font(BOLD_FONT),
         Space::with_height(10),
         
-        row![
-            text("Provider (e.g. mock, openai):").width(Length::Fixed(200.0)),
-            text_input("mock / openai", &config.llm.provider)
-                .on_input(Message::LlmProviderChanged)
-                .width(Length::Fill),
-        ].spacing(10),
-        
+        provider_selector::view(&config.llm.provider),
         Space::with_height(5),
         
         row![
@@ -39,13 +34,7 @@ pub fn view(config: &PipelineConfig, api_key: &str) -> Element<'static, Message>
 
         Space::with_height(5),
 
-        row![
-            text("API Key:").width(Length::Fixed(200.0)),
-            text_input("api-key-obscured", api_key)
-                .on_input(Message::LlmKeyChanged)
-                .width(Length::Fill),
-        ].spacing(10),
-
+        api_key_editor::view(api_key, true),
         Space::with_height(5),
 
         row![
