@@ -3,7 +3,7 @@ use crate::state::preview_state::{
     extract_page_markdown_section, markdown_scroll_id, PreviewState,
 };
 use crate::theme::BOLD_FONT;
-use iced::widget::{button, column, container, row, scrollable, text, Space};
+use iced::widget::{button, column, container, row, scrollable, text, text_editor, Space};
 use iced::{Background, Border, Color, Element, Length, Theme};
 
 struct SelectedBlockCardStyle;
@@ -60,6 +60,7 @@ pub fn view<'a>(
     document: &'a pdf_agent_core::schema::document::Document,
     current_page: usize,
     selected_block_id: Option<&'a str>,
+    block_editor: &'a text_editor::Content,
     preview: &'a PreviewState,
     history_controls: Element<'a, Message>,
 ) -> Element<'a, Message> {
@@ -179,6 +180,68 @@ pub fn view<'a>(
         );
     }
 
+    let mut blocks_col = column![
+        text(format!("Document Blocks (Page {})", current_page + 1)).font(BOLD_FONT),
+        Space::with_height(8),
+    ]
+    .width(Length::FillPortion(1));
+
+    if let Some(sel_id) = selected_block_id {
+        let short_id: String = sel_id.chars().take(16).collect();
+        if preview.is_direct_editing {
+            blocks_col = blocks_col
+                .push(
+                    text(format!("Tier-1 Direct Edit — Block {}", short_id))
+                        .size(12)
+                        .font(BOLD_FONT)
+                        .style(Color::from_rgb(0.45, 0.72, 1.0)),
+                )
+                .push(Space::with_height(4))
+                .push(
+                    text_editor(block_editor)
+                        .on_action(Message::DirectEditAction)
+                        .height(Length::Fixed(140.0)),
+                )
+                .push(Space::with_height(6))
+                .push(
+                    row![
+                        button(text("Save Edit").size(12))
+                            .on_press(Message::ApplyDirectEditClicked),
+                        Space::with_width(8),
+                        button(text("Cancel").size(12))
+                            .on_press(Message::CancelDirectEditClicked),
+                    ]
+                    .align_items(iced::Alignment::Center),
+                )
+                .push(Space::with_height(10));
+        } else {
+            let mut re_ocr_btn = button(text(if preview.is_patching {
+                "Re-OCR Running..."
+            } else {
+                "Tier-2 Re-OCR (192 DPI)"
+            }).size(12));
+            if !preview.is_patching {
+                re_ocr_btn = re_ocr_btn.on_press(Message::ReOcrBlockClicked);
+            }
+
+            blocks_col = blocks_col
+                .push(
+                    row![
+                        button(text("Tier-1 Edit Block").size(12))
+                            .on_press(Message::StartDirectEditClicked),
+                        Space::with_width(6),
+                        re_ocr_btn,
+                        Space::with_width(6),
+                        button(text("Clear").size(12)).on_press(Message::BlockSelected(None)),
+                    ]
+                    .align_items(iced::Alignment::Center),
+                )
+                .push(Space::with_height(8));
+        }
+    }
+
+    blocks_col = blocks_col.push(scrollable(block_list_view).height(Length::Fill));
+
     let workspace_tab = row![
         column![
             text("Converted Markdown").font(BOLD_FONT),
@@ -190,12 +253,7 @@ pub fn view<'a>(
         ]
         .width(Length::FillPortion(1)),
         Space::with_width(15),
-        column![
-            text(format!("Document Blocks (Page {})", current_page + 1)).font(BOLD_FONT),
-            Space::with_height(10),
-            scrollable(block_list_view).height(Length::Fill)
-        ]
-        .width(Length::FillPortion(1)),
+        blocks_col,
     ]
     .spacing(10)
     .height(Length::Fill);

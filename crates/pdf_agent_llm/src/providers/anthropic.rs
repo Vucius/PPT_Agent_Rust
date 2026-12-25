@@ -1,14 +1,20 @@
+use crate::providers::post_json_with_retry;
+use crate::rate_limit::TokenBucket;
+use crate::retry::RetryConfig;
 use async_trait::async_trait;
 use pdf_agent_core::error::{Error, Result};
 use pdf_agent_core::providers::traits::{LlmRequest, LlmService};
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use serde_json::{json, Value};
+use std::sync::Mutex;
 
 pub struct AnthropicLlmService {
     api_key: String,
     base_url: String,
     model_name: String,
     client: reqwest::Client,
+    retry_config: RetryConfig,
+    rate_limiter: Mutex<TokenBucket>,
 }
 
 impl AnthropicLlmService {
@@ -18,7 +24,14 @@ impl AnthropicLlmService {
             base_url,
             model_name,
             client: reqwest::Client::new(),
+            retry_config: RetryConfig::default(),
+            rate_limiter: Mutex::new(TokenBucket::new(10.0, 2.0)),
         }
+    }
+
+    pub fn with_retry_config(mut self, retry_config: RetryConfig) -> Self {
+        self.retry_config = retry_config;
+        self
     }
 }
 
@@ -64,7 +77,6 @@ impl LlmService for AnthropicLlmService {
             ]
         });
 
-        // Add system prompt if present
         if let Some(system) = request.system_prompt {
             body["system"] = json!(system);
         }
@@ -85,23 +97,17 @@ impl LlmService for AnthropicLlmService {
             HeaderValue::from_static("2023-06-01"),
         );
 
-        let res = self.client.post(&url)
-            .headers(headers)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| Error::Llm(format!("HTTP request failed: {}", e)))?;
+        let json_resp = post_json_with_retry(
+            &self.client,
+            "Anthropic",
+            &url,
+            &headers,
+            &body,
+            &self.retry_config,
+            &self.rate_limiter,
+        )
+        .await?;
 
-        if !res.status().is_success() {
-            let status = res.status();
-            let err_text = res.text().await.unwrap_or_default();
-            return Err(Error::Llm(format!("Anthropic API error response ({}): {}", status, err_text)));
-        }
-
-        let json_resp: Value = res.json().await
-            .map_err(|e| Error::Llm(format!("Failed to parse response JSON: {}", e)))?;
-
-        // Extract text response
         let text = json_resp["content"][0]["text"]
             .as_str()
             .ok_or_else(|| Error::Llm("Missing text in Claude messages response".to_string()))?;
@@ -118,11 +124,10 @@ impl LlmService for AnthropicLlmService {
         }
         let text = self.complete(req).await?;
         let trimmed = text.trim();
-        // Remove ```json ... ``` wrapper if the model output includes it
         let clean_json = if trimmed.starts_with("```") {
             let lines: Vec<&str> = trimmed.lines().collect();
-            let start = if lines.get(0).map_or(false, |l| l.contains("json")) { 1 } else { 1 };
-            let end = lines.len() - 1;
+            let start = 1.min(lines.len());
+            let end = lines.len().saturating_sub(1).max(start);
             lines[start..end].join("\n")
         } else {
             trimmed.to_string()

@@ -1,7 +1,7 @@
 pub fn argmax_2d(data: &[f32], num_classes: usize, height: usize, width: usize) -> Vec<Vec<usize>> {
     let mut result = vec![vec![0usize; width]; height];
-    for y in 0..height {
-        for x in 0..width {
+    for (y, row) in result.iter_mut().enumerate().take(height) {
+        for (x, cell) in row.iter_mut().enumerate().take(width) {
             let mut max_val = f32::NEG_INFINITY;
             let mut max_class = 0;
             for c in 0..num_classes {
@@ -11,7 +11,7 @@ pub fn argmax_2d(data: &[f32], num_classes: usize, height: usize, width: usize) 
                     max_class = c;
                 }
             }
-            result[y][x] = max_class;
+            *cell = max_class;
         }
     }
     result

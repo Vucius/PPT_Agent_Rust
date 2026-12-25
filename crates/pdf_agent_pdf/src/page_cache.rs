@@ -32,11 +32,12 @@ impl PageCache {
 
     pub fn insert(&mut self, page_index: usize, dpi: u32, image: PageImage) {
         let key = (page_index, dpi);
-        if self.cache.len() >= self.max_entries && !self.cache.contains_key(&key) {
-            if !self.access_order.is_empty() {
-                let oldest = self.access_order.remove(0);
-                self.cache.remove(&oldest);
-            }
+        if self.cache.len() >= self.max_entries
+            && !self.cache.contains_key(&key)
+            && !self.access_order.is_empty()
+        {
+            let oldest = self.access_order.remove(0);
+            self.cache.remove(&oldest);
         }
 
         if let Some(pos) = self.access_order.iter().position(|k| k == &key) {

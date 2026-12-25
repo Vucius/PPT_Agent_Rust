@@ -17,7 +17,6 @@ tokio = { workspace = true }
 rfd = { workspace = true }
 similar = { workspace = true }
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 async-stream = { workspace = true }
 opener = { workspace = true }
 

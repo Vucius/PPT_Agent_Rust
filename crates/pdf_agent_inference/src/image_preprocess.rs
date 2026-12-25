@@ -157,7 +157,7 @@ pub fn normalize_ctc_line_nchw(img: &RgbImage, target_h: u32, max_w: u32) -> Arr
     };
     let scaled_w = ((safe_h as f32 * aspect).ceil() as u32).clamp(16, max_w.max(32));
     // Pad width up to a multiple of 8 for conv/attention stride compatibility.
-    let padded_w = ((scaled_w + 7) / 8 * 8).min(max_w.max(32));
+    let padded_w = (scaled_w.div_ceil(8) * 8).min(max_w.max(32));
 
     let resized = resize_image(img, scaled_w.min(padded_w), safe_h);
     let mut array = Array4::<f32>::zeros((1, 3, safe_h as usize, padded_w as usize));

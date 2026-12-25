@@ -21,7 +21,7 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             models_dir: None,
-            layout_model_path: "layout/pp_doclayout.onnx".to_string(),
+            layout_model_path: "layout/pp_doclayout_s.onnx".to_string(),
             detection_model_path: "detection/pp_ocrv5_det.onnx".to_string(),
             ocr_model_path: "recognition/pp_ocrv5_rec.onnx".to_string(),
             ocr_dict_path: "recognition/ppocr_keys.txt".to_string(),
@@ -102,7 +102,14 @@ impl ModelConfig {
     }
 
     pub fn layout_candidates(&self) -> Vec<PathBuf> {
-        self.build_candidates(&self.layout_model_path, &["layout/pp_doclayout.onnx", "layout/model.onnx"])
+        self.build_candidates(
+            &self.layout_model_path,
+            &[
+                "layout/pp_doclayout_s.onnx",
+                "layout/pp_doclayout.onnx",
+                "layout/model.onnx",
+            ],
+        )
     }
 
     pub fn detection_candidates(&self) -> Vec<PathBuf> {
@@ -127,7 +134,7 @@ impl ModelConfig {
         } else {
             let stripped = configured.strip_prefix("models/").unwrap_or(configured);
             out.push(base.join(stripped));
-            if base != PathBuf::from("models") {
+            if base != std::path::Path::new("models") {
                 out.push(PathBuf::from("models").join(stripped));
             }
         }
@@ -153,10 +160,16 @@ mod tests {
 
     #[test]
     fn test_model_config_candidates() {
-        let mut cfg = ModelConfig::default();
-        cfg.models_dir = Some("/tmp/custom_models".to_string());
+        let cfg = ModelConfig {
+            models_dir: Some("/tmp/custom_models".to_string()),
+            ..Default::default()
+        };
         let candidates = cfg.layout_candidates();
-        assert_eq!(candidates[0], PathBuf::from("/tmp/custom_models/layout/pp_doclayout.onnx"));
+        assert_eq!(
+            candidates[0],
+            PathBuf::from("/tmp/custom_models/layout/pp_doclayout_s.onnx")
+        );
+        assert!(candidates.contains(&PathBuf::from("/tmp/custom_models/layout/pp_doclayout.onnx")));
         assert!(candidates.contains(&PathBuf::from("/tmp/custom_models/layout/model.onnx")));
     }
 }

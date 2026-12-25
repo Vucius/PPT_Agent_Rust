@@ -1,12 +1,55 @@
 use crate::error::Result;
 use rusqlite::Connection;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct DbConnection {
     conn: Connection,
 }
 
 impl DbConnection {
+    /// Returns the OS-standard persistent SQLite path for the desktop application
+    /// (creating parent directories if needed).
+    pub fn default_db_path() -> PathBuf {
+        let dir = Self::platform_data_dir().unwrap_or_else(|| PathBuf::from("."));
+        let _ = std::fs::create_dir_all(&dir);
+        dir.join("pdf_agent.db")
+    }
+
+    pub fn open_default() -> Result<Self> {
+        Self::open(Self::default_db_path())
+    }
+
+    fn platform_data_dir() -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            std::env::var_os("HOME").map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("pdf-agent-rust")
+            })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::env::var_os("LOCALAPPDATA")
+                .or_else(|| std::env::var_os("APPDATA"))
+                .map(|base| PathBuf::from(base).join("pdf-agent-rust"))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+                Some(PathBuf::from(xdg).join("pdf-agent-rust"))
+            } else {
+                std::env::var_os("HOME").map(|home| {
+                    PathBuf::from(home)
+                        .join(".local")
+                        .join("share")
+                        .join("pdf-agent-rust")
+                })
+            }
+        }
+    }
+
     pub fn new_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         let db = Self { conn };
@@ -59,6 +102,15 @@ impl DbConnection {
                 date TEXT PRIMARY KEY,
                 tokens_used INTEGER NOT NULL,
                 limit_threshold INTEGER NOT NULL
+            )",
+            [],
+        )?;
+
+        self.conn.execute(
+            "CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             )",
             [],
         )?;

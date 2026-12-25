@@ -58,36 +58,60 @@ impl LayoutProvider for LayoutPredictor {
             .map_err(|e| pdf_agent_core::error::Error::Inference(e.to_string()))?;
 
         // Inspect ONNX session inputs so we dynamically support:
-        // - 3-input PP-DocLayout / PaddleDetection (`im_shape`, `image`, `scale_factor`)
-        // - 2-input PaddleDetection (`image`, `scale_factor`)
-        // - 1-input DocLayout-YOLO / RT-DETR (`images` 640x640) or legacy SegFormer (`1024x1024`)
+        // - 3-input RT-DETR PP-DocLayout-L (`im_shape`, `image`, `scale_factor`, 640x640, [0,1] RGB)
+        // - 2-input PicoDet PP-DocLayout-S/M (`image`, `scale_factor`, 480x480 or 640x640, ImageNet RGB)
+        // - 1-input DocLayout-YOLO / SegFormer
         let input_names: Vec<String> = session
             .inputs()
             .iter()
             .map(|inp| inp.name().to_ascii_lowercase())
             .collect();
 
-        let is_lightweight_det = input_names.len() >= 2
-            || loaded_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| {
-                    let lower = n.to_ascii_lowercase();
-                    lower.contains("pp_doclayout")
-                        || lower.contains("doclayout")
-                        || lower.contains("yolo")
-                        || lower.contains("picodet")
-                        || lower.contains("rtdetr")
-                })
-                .unwrap_or(false);
+        let file_lower = loaded_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase())
+            .unwrap_or_default();
 
-        let (target_h, target_w) = if is_lightweight_det {
+        let is_three_input_rtdetr = input_names.len() >= 3;
+        let is_two_input_picodet = input_names.len() == 2;
+        let is_lightweight_det = is_three_input_rtdetr
+            || is_two_input_picodet
+            || file_lower.contains("pp_doclayout")
+            || file_lower.contains("doclayout")
+            || file_lower.contains("yolo")
+            || file_lower.contains("picodet")
+            || file_lower.contains("rtdetr");
+
+        // Infer static `(H, W)` directly from the ONNX `image` input tensor when available
+        let mut inferred_hw: Option<(u32, u32)> = None;
+        for inp in session.inputs() {
+            let n = inp.name().to_ascii_lowercase();
+            if !n.contains("shape") && !n.contains("scale") {
+                if let Some(shape) = inp.dtype().tensor_shape() {
+                    if shape.len() == 4 && shape[2] > 0 && shape[3] > 0 {
+                        inferred_hw = Some((shape[2] as u32, shape[3] as u32));
+                        break;
+                    }
+                }
+            }
+        }
+
+        let (target_h, target_w) = if let Some(hw) = inferred_hw {
+            hw
+        } else if is_two_input_picodet && file_lower.contains("_s") {
+            (480u32, 480u32)
+        } else if is_lightweight_det {
             (640u32, 640u32)
         } else {
             (1024u32, 1024u32)
         };
 
-        let img_dyn = if is_lightweight_det {
+        // PP-DocLayout-L (3-input RT-DETR) expects [0, 1] RGB; PP-DocLayout-S/M (2-input PicoDet)
+        // expects ImageNet-normalized RGB per PaddlePaddle official inference.yml.
+        let img_dyn = if is_three_input_rtdetr
+            || (!is_two_input_picodet && is_lightweight_det)
+        {
             normalize_unit_rgb_nchw(&img, target_h, target_w).into_dyn()
         } else {
             normalize_to_nchw(&img, target_h, target_w).into_dyn()
@@ -146,7 +170,7 @@ impl LayoutProvider for LayoutPredictor {
             ))
         })?;
 
-        let shape_slice: &[i64] = &*output_tensor.0;
+        let shape_slice: &[i64] = output_tensor.0;
         let data: &[f32] = output_tensor.1;
 
         let score_thresh = self.manager.config().layout_score_threshold;

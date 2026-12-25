@@ -112,7 +112,7 @@ impl RecognitionPredictor {
             }
         };
 
-        let shape_slice: &[i64] = &*output_tensor.0;
+        let shape_slice: &[i64] = output_tensor.0;
         let data: &[f32] = output_tensor.1;
 
         if shape_slice.len() < 3 {

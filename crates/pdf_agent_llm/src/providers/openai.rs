@@ -1,14 +1,20 @@
+use crate::providers::post_json_with_retry;
+use crate::rate_limit::TokenBucket;
+use crate::retry::RetryConfig;
 use async_trait::async_trait;
 use pdf_agent_core::error::{Error, Result};
 use pdf_agent_core::providers::traits::{LlmRequest, LlmService};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use serde_json::{json, Value};
+use std::sync::Mutex;
 
 pub struct OpenAiLlmService {
     api_key: String,
     base_url: String,
     model_name: String,
     client: reqwest::Client,
+    retry_config: RetryConfig,
+    rate_limiter: Mutex<TokenBucket>,
 }
 
 impl OpenAiLlmService {
@@ -18,7 +24,14 @@ impl OpenAiLlmService {
             base_url,
             model_name,
             client: reqwest::Client::new(),
+            retry_config: RetryConfig::default(),
+            rate_limiter: Mutex::new(TokenBucket::new(10.0, 2.0)),
         }
+    }
+
+    pub fn with_retry_config(mut self, retry_config: RetryConfig) -> Self {
+        self.retry_config = retry_config;
+        self
     }
 }
 
@@ -26,7 +39,7 @@ impl OpenAiLlmService {
 impl LlmService for OpenAiLlmService {
     async fn complete(&self, request: LlmRequest) -> Result<String> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
-        
+
         let mut messages = Vec::new();
         if let Some(system) = request.system_prompt {
             messages.push(json!({
@@ -82,21 +95,16 @@ impl LlmService for OpenAiLlmService {
                 .map_err(|e| Error::Llm(format!("Invalid auth header: {}", e)))?,
         );
 
-        let res = self.client.post(&url)
-            .headers(headers)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| Error::Llm(format!("HTTP request failed: {}", e)))?;
-
-        if !res.status().is_success() {
-            let status = res.status();
-            let err_text = res.text().await.unwrap_or_default();
-            return Err(Error::Llm(format!("API error response ({}): {}", status, err_text)));
-        }
-
-        let json_resp: Value = res.json().await
-            .map_err(|e| Error::Llm(format!("Failed to parse response JSON: {}", e)))?;
+        let json_resp = post_json_with_retry(
+            &self.client,
+            "OpenAI",
+            &url,
+            &headers,
+            &body,
+            &self.retry_config,
+            &self.rate_limiter,
+        )
+        .await?;
 
         let text = json_resp["choices"][0]["message"]["content"]
             .as_str()

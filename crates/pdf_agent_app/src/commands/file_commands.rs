@@ -2,6 +2,39 @@ use crate::message::Message;
 use iced::Command;
 use std::path::PathBuf;
 
+pub fn load_pdf_cmd(path: PathBuf) -> Command<Message> {
+    let is_pdf = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false);
+
+    if !is_pdf {
+        return Command::perform(
+            async move { format!("Unsupported file type (expected .pdf): {}", path.display()) },
+            Message::PdfLoadFailed,
+        );
+    }
+
+    Command::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let provider = pdf_agent_pdf::PdfProvider::open(&path)
+                    .map_err(|e| e.to_string())?;
+                use pdf_agent_core::providers::traits::DocumentProvider;
+                let page_count = provider.page_count().unwrap_or(0);
+                Ok::<(PathBuf, usize), String>((path, page_count))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        },
+        |result| match result {
+            Ok((path, page_count)) => Message::PdfLoaded { path, page_count },
+            Err(e) => Message::PdfLoadFailed(e),
+        },
+    )
+}
+
 pub fn pick_file_cmd() -> Command<Message> {
     Command::perform(
         async {
@@ -68,7 +101,7 @@ pub fn export_markdown_cmd(markdown: String, default_filename: String) -> Comman
                 Err("Export cancelled by user".to_string())
             }
         },
-        |result| Message::ExportCompleted(result)
+        Message::ExportCompleted
     )
 }
 
@@ -96,6 +129,6 @@ pub fn export_json_cmd(document: pdf_agent_core::schema::document::Document, def
                 Err("Export cancelled by user".to_string())
             }
         },
-        |result| Message::ExportCompleted(result)
+        Message::ExportCompleted
     )
 }

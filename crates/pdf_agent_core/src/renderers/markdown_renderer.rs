@@ -25,7 +25,7 @@ impl DocumentRenderer for MarkdownRenderer {
                     output.push_str(&format!("* {}\n", block.text.trim()));
                 } else {
                     if in_list {
-                        output.push_str("\n");
+                        output.push('\n');
                         in_list = false;
                     }
 
@@ -68,9 +68,9 @@ impl DocumentRenderer for MarkdownRenderer {
             }
 
             if in_list {
-                output.push_str("\n");
+                output.push('\n');
             }
-            output.push_str("\n");
+            output.push('\n');
         }
 
         Ok(output)

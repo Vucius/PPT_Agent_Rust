@@ -59,7 +59,17 @@ impl OcrProvider for OcrPredictor {
         let target_w = width.max(1) as f64;
         let target_h = height.max(1) as f64;
 
+        // Release layout session before loading OCR sessions so Layout, Detection, and
+        // Recognition never overlap in RAM.
+        if self.manager.config().lazy_unload_ocr {
+            self.manager.release_layout_session();
+        }
+
         let mut det_boxes = self.detector.detect_rgb(&img, target_w, target_h);
+        // Release DBNet detection session before loading recognition weights to reduce peak RSS.
+        if self.manager.config().lazy_unload_ocr {
+            self.manager.release_detection_session();
+        }
         // When `recognize_text` is invoked on an already-cropped single line or small region
         // where DBNet yields no sub-boxes (or detection model is absent), fall back to recognizing
         // the region directly if its aspect ratio looks like a line/snippet.

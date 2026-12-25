@@ -1,4 +1,5 @@
 use iced::widget::scrollable::Viewport;
+use iced::widget::text_editor;
 use pdf_agent_core::pipeline::job_event::JobProgress;
 use std::path::PathBuf;
 
@@ -13,6 +14,7 @@ pub enum Route {
 pub enum Message {
     TabChanged(Route),
     OpenFileClicked,
+    FileDropped(PathBuf),
     PdfLoaded { path: PathBuf, page_count: usize },
     PdfLoadFailed(String),
     ConvertClicked,
@@ -36,6 +38,14 @@ pub enum Message {
     TogglePageMarkdownScope,
     JumpNextReviewBlock,
     BlockSelected(Option<String>),
+    StartDirectEditClicked,
+    DirectEditAction(text_editor::Action),
+    ApplyDirectEditClicked,
+    CancelDirectEditClicked,
+    ReOcrBlockClicked,
+    ReOcrBlockResult(
+        std::result::Result<(String, pdf_agent_core::schema::document::Document), String>,
+    ),
     UndoClicked,
     RedoClicked,
     AcceptPatchClicked,
@@ -45,6 +55,8 @@ pub enum Message {
     ),
     OcrModeChanged(String),
     OutputFormatChanged(String),
+    PageRangeChanged(String),
+    ModelsDirChanged(String),
     LlmProviderChanged(String),
     LlmModelChanged(String),
     LlmBaseUrlChanged(String),

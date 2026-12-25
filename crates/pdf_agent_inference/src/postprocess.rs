@@ -5,6 +5,7 @@ use pdf_agent_core::schema::bbox::BBox;
 use std::collections::VecDeque;
 
 /// Computes intersection area between two bounding boxes.
+#[allow(clippy::too_many_arguments)]
 pub fn intersection_area(x0_a: f64, y0_a: f64, x1_a: f64, y1_a: f64, x0_b: f64, y0_b: f64, x1_b: f64, y1_b: f64) -> f64 {
     let ix0 = x0_a.max(x0_b);
     let iy0 = y0_a.max(y0_b);
@@ -18,6 +19,7 @@ pub fn intersection_area(x0_a: f64, y0_a: f64, x1_a: f64, y1_a: f64, x0_b: f64, 
 }
 
 /// Computes Intersection-over-Union (IoU) and containment ratio `inter / min(area_a, area_b)`.
+#[allow(clippy::too_many_arguments)]
 pub fn box_iou_and_containment(
     ax0: f64,
     ay0: f64,
@@ -306,6 +308,7 @@ fn parse_six_col_detection(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scale_xywh_box(
     cx: f64,
     cy: f64,
@@ -504,6 +507,7 @@ fn merge_nearby_same_class_boxes(mut boxes: Vec<LayoutBox>, gap_x: f64, gap_y: f
 }
 
 /// DBNet probability-map connected-component post-processing with perimeter/area unclip expansion.
+#[allow(clippy::too_many_arguments)]
 pub fn extract_text_boxes_from_prob_map(
     prob_map: &[f32],
     map_h: usize,

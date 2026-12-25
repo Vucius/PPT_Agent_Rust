@@ -16,8 +16,10 @@ pub struct ModelManager {
 impl ModelManager {
     pub fn new(models_dir: impl Into<PathBuf>) -> Self {
         let dir = models_dir.into();
-        let mut config = ModelConfig::default();
-        config.models_dir = Some(dir.to_string_lossy().into_owned());
+        let config = ModelConfig {
+            models_dir: Some(dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
         Self {
             config,
             models_dir: dir,
@@ -55,7 +57,7 @@ impl ModelManager {
             .unwrap_or_else(|e| e.into_inner());
         if lock.is_none() {
             let path = Self::first_existing(&self.config.layout_candidates())?;
-            let sess = crate::ort_session::create_session(&path)?;
+            let sess = crate::ort_session::create_session_with_opt(&path, true)?;
             *lock = Some((sess, path));
         }
         Ok(lock)
@@ -114,13 +116,30 @@ impl ModelManager {
         loaded
     }
 
-    /// Drops the recognition ONNX session to keep baseline desktop memory under 300 MB.
+    /// Drops both detection and recognition ONNX sessions after an OCR pass
+    /// to keep baseline desktop memory lean.
     pub fn release_ocr_session(&self) {
         let mut rec_lock = self
             .recognition_session
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         *rec_lock = None;
+    }
+
+    pub fn release_layout_session(&self) {
+        let mut layout_lock = self
+            .layout_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *layout_lock = None;
+    }
+
+    pub fn release_detection_session(&self) {
+        let mut det_lock = self
+            .detection_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *det_lock = None;
     }
 
     pub fn release_all_sessions(&self) {

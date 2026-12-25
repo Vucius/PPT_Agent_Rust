@@ -32,6 +32,6 @@ mod tests {
         assert!(req.system_prompt.is_some());
         assert!(req.user_prompt.contains("Physics paper section 1"));
         assert!(req.user_prompt.contains("E = nnc^2"));
-        assert_eq!(req.json_mode, false);
+        assert!(!req.json_mode);
     }
 }

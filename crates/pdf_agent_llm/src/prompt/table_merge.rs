@@ -34,6 +34,6 @@ mod tests {
         assert!(req.system_prompt.is_some());
         assert!(req.user_prompt.contains("Table A (end of page):\n| A | B |"));
         assert!(req.user_prompt.contains("Table B (start of next page):\n| C | D |"));
-        assert_eq!(req.json_mode, true);
+        assert!(req.json_mode);
     }
 }

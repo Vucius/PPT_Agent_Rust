@@ -2,6 +2,14 @@ use crate::schema::page::Page;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub type BlockLocation<'a> = (
+    usize,
+    &'a crate::schema::page::Page,
+    Option<&'a crate::schema::block::Block>,
+    &'a crate::schema::block::Block,
+    Option<&'a crate::schema::block::Block>,
+);
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Document {
     pub file_name: String,
@@ -24,16 +32,7 @@ impl Document {
     }
 
     /// Finds a block by ID along with its owning PDF `page.index`, `&Page`, and neighboring blocks.
-    pub fn find_block_location(
-        &self,
-        block_id: &str,
-    ) -> Option<(
-        usize,
-        &crate::schema::page::Page,
-        Option<&crate::schema::block::Block>,
-        &crate::schema::block::Block,
-        Option<&crate::schema::block::Block>,
-    )> {
+    pub fn find_block_location(&self, block_id: &str) -> Option<BlockLocation<'_>> {
         for page in &self.pages {
             for (i, block) in page.blocks.iter().enumerate() {
                 if block.id == block_id {

@@ -74,18 +74,31 @@ impl StructureBuilder {
 
         let mut next_block_seq = 0usize;
 
-        for (mut block, mut block_lines) in layout_blocks.drain(..).zip(assigned_lines.into_iter()) {
+        for (mut block, mut block_lines) in layout_blocks.drain(..).zip(assigned_lines) {
             if !block_lines.is_empty() {
                 block_lines.sort_by(|a, b| {
-                    a.bbox
-                        .y0
-                        .partial_cmp(&b.bbox.y0)
-                        .unwrap_or(std::cmp::Ordering::Equal)
+                    let dy = (a.bbox.y0 - b.bbox.y0).abs();
+                    let row_tol = (a.bbox.height().min(b.bbox.height()) * 0.45).clamp(4.0, 12.0);
+                    if dy <= row_tol {
+                        a.bbox
+                            .x0
+                            .partial_cmp(&b.bbox.x0)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    } else {
+                        a.bbox
+                            .y0
+                            .partial_cmp(&b.bbox.y0)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }
                 });
 
                 let mut min_line_conf = 1.0f32;
                 let mut any_garbled = false;
+                let mut has_ocr_line = false;
                 for l in &block_lines {
+                    if l.spans.iter().any(|s| s.font_name.starts_with("OCR(conf=")) {
+                        has_ocr_line = true;
+                    }
                     min_line_conf = min_line_conf.min(Self::infer_line_confidence(l));
                     if QualityChecker::is_line_garbled(l) {
                         any_garbled = true;
@@ -100,9 +113,17 @@ impl StructureBuilder {
                     .collect::<Vec<_>>()
                     .join("\n");
                 block.lines = block_lines;
-                block.confidence = block.confidence.min(min_line_conf);
-                block.needs_review =
-                    block.needs_review || any_garbled || block.confidence < low_conf_threshold;
+                if has_ocr_line {
+                    block.confidence = block.confidence.min(min_line_conf);
+                    block.needs_review =
+                        block.needs_review || any_garbled || block.confidence < low_conf_threshold;
+                } else {
+                    // Pure native text blocks are high-confidence unless garbled or low-confidence table
+                    let low_native_table =
+                        block.block_type == BlockType::Table && block.confidence < 0.50;
+                    block.confidence = if any_garbled { 0.30 } else { 1.0 };
+                    block.needs_review = any_garbled || low_native_table;
+                }
                 blocks.push(block);
             } else if block.block_type == BlockType::Image {
                 block.id = format!("p{}_b{}", page_idx, next_block_seq);

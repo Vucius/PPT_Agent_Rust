@@ -41,8 +41,8 @@ impl TableStructure {
         let sep = vec!["---"; self.cols].join(" | ");
         lines.push(format!("| {} |", sep));
         // Data rows
-        for r in 1..self.rows {
-            lines.push(format!("| {} |", grid[r].join(" | ")));
+        for row in grid.iter().take(self.rows).skip(1) {
+            lines.push(format!("| {} |", row.join(" | ")));
         }
         lines.join("\n")
     }

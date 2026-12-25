@@ -54,7 +54,7 @@ impl JobManager {
             });
 
             match converter_clone
-                .convert(&job_id_clone, &*provider, &*ctx, &cancel_token, Some(tx_clone.clone()))
+                .convert(&job_id_clone, &*provider, &ctx, &cancel_token, Some(tx_clone.clone()))
                 .await
             {
                 Ok((markdown, document)) => {

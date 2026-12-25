@@ -129,6 +129,14 @@ impl DocumentProvider for PdfProvider {
     }
 
     fn extract_native_text(&self, page_index: usize) -> pdf_agent_core::Result<Vec<Line>> {
+        // Prefer PDFium's C++ text engine (full CJK CIDFont, ToUnicode CMap, CTM font scaling).
+        // Fall back cleanly to lopdf content-stream parsing when PDFium library is absent.
+        if let Ok(pdfium_lines) =
+            NativeTextExtractor::extract_page_text_pdfium(&self.file_path, page_index)
+        {
+            return Ok(pdfium_lines);
+        }
+
         let page_num = (page_index + 1) as u32;
         let (_, height) = self.page_size(page_index)?;
         let lines = NativeTextExtractor::extract_page_text(&self.doc, page_num, height)

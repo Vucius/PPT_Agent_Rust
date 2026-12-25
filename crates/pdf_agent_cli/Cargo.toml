@@ -9,5 +9,4 @@ pdf_agent_pdf = { path = "../pdf_agent_pdf" }
 pdf_agent_inference = { path = "../pdf_agent_inference" }
 clap = { workspace = true }
 tokio = { workspace = true }
-anyhow = { workspace = true }
 

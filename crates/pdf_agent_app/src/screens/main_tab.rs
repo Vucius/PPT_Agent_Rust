@@ -4,7 +4,7 @@ use crate::panes;
 use crate::state::main_state::MainState;
 use crate::state::PreviewState;
 use crate::theme::BOLD_FONT;
-use iced::widget::{button, column, row, text, Space};
+use iced::widget::{button, column, row, text, text_editor, Space};
 use iced::{Color, Element, Length};
 
 #[allow(clippy::too_many_arguments)]
@@ -17,6 +17,7 @@ pub fn view<'a>(
     is_loading_image: bool,
     image_error: Option<&'a str>,
     selected_block_id: Option<&'a str>,
+    block_editor: &'a text_editor::Content,
     diff_mode: bool,
     patch_preview: Option<&'a str>,
     history_index: usize,
@@ -100,6 +101,7 @@ pub fn view<'a>(
                         document,
                         current_page,
                         selected_block_id,
+                        block_editor,
                         preview,
                         history_controls.into(),
                     )
@@ -110,6 +112,7 @@ pub fn view<'a>(
                     document,
                     current_page,
                     selected_block_id,
+                    block_editor,
                     preview,
                     history_controls.into(),
                 )

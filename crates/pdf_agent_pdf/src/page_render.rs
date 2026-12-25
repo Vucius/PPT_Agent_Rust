@@ -9,7 +9,7 @@ pub fn render_pdf_page<P: AsRef<Path>>(
     page_index: usize,
     dpi: u32,
 ) -> Result<PageImage> {
-    let pdfium = get_pdfium().map_err(|e| Error::Processing(e))?;
+    let pdfium = get_pdfium().map_err(Error::Processing)?;
     
     let path_str = file_path.as_ref().to_str().ok_or_else(|| {
         Error::Processing("Invalid path character encoding".to_string())

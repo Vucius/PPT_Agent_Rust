@@ -1,8 +1,12 @@
 use crate::app::App;
-use crate::message::Message;
+use crate::commands::settings_commands::{
+    load_recent_jobs_count, persist_conversion_job, save_settings_cmd, RuntimeReadiness,
+};
+use crate::message::{Message, Route};
 use crate::state::preview_state::{markdown_scroll_id, pdf_scroll_id};
 use crate::state::MainState;
 use iced::widget::scrollable::{self, RelativeOffset};
+use iced::widget::text_editor;
 use iced::Command;
 
 /// Maximum number of versions kept in the undo/redo history stack.
@@ -18,11 +22,17 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         // ─── 路由 ───
         Message::TabChanged(route) => {
             app.route = route;
+            if route == Route::Settings {
+                app.runtime_readiness = RuntimeReadiness::probe(&app.config);
+                app.preview.recent_jobs_count = load_recent_jobs_count();
+            }
             Command::none()
         }
 
         // ─── PDF 文件操作 ───
         Message::OpenFileClicked => crate::commands::file_commands::pick_file_cmd(),
+
+        Message::FileDropped(path) => crate::commands::file_commands::load_pdf_cmd(path),
 
         Message::PdfLoaded { path, page_count } => {
             app.current_file_path = Some(path.clone());
@@ -187,9 +197,19 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         }
 
         Message::JobFinished {
-            markdown, document, ..
+            job_id,
+            markdown,
+            document,
         } => {
             if let Some(ref path) = app.current_file_path {
+                persist_conversion_job(
+                    &job_id,
+                    path,
+                    document.pages.len(),
+                    Some(&markdown),
+                    None,
+                );
+                app.preview.recent_jobs_count = load_recent_jobs_count();
                 app.main_state = MainState::Converted {
                     file_path: path.clone(),
                     markdown: markdown.clone(),
@@ -198,6 +218,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                 app.history = vec![(document, markdown)];
                 app.history_index = 0;
                 app.selected_block_id = None;
+                app.preview.is_direct_editing = false;
                 app.diff_mode = false;
                 app.patch_preview = None;
                 refresh_pdf_overlay_handle(app);
@@ -205,7 +226,11 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             Command::none()
         }
 
-        Message::JobFailed { error, .. } => {
+        Message::JobFailed { job_id, error } => {
+            if let Some(ref path) = app.current_file_path {
+                persist_conversion_job(&job_id, path, app.total_pages, None, Some(&error));
+                app.preview.recent_jobs_count = load_recent_jobs_count();
+            }
             app.main_state = MainState::Failed {
                 file_path: app.current_file_path.clone(),
                 error,
@@ -284,6 +309,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
 
         Message::BlockSelected(id_opt) => {
             app.selected_block_id = id_opt.clone();
+            app.preview.is_direct_editing = false;
             let mut cmd = Command::none();
             if let Some(ref block_id) = id_opt {
                 let target_loc = if let MainState::Converted { document, .. } = &app.main_state {
@@ -304,6 +330,122 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             }
             refresh_pdf_overlay_handle(app);
             cmd
+        }
+
+        // ─── Tier 1: Direct Manual Block Edit ───
+        Message::StartDirectEditClicked => {
+            if let Some(ref block_id) = app.selected_block_id {
+                if let MainState::Converted { document, .. } = &app.main_state {
+                    if let Some((_, _, _, target, _)) = document.find_block_location(block_id) {
+                        app.block_editor = text_editor::Content::with_text(&target.text);
+                        app.preview.is_direct_editing = true;
+                        app.image_error = None;
+                    }
+                }
+            }
+            Command::none()
+        }
+
+        Message::DirectEditAction(action) => {
+            app.block_editor.perform(action);
+            Command::none()
+        }
+
+        Message::CancelDirectEditClicked => {
+            app.preview.is_direct_editing = false;
+            Command::none()
+        }
+
+        Message::ApplyDirectEditClicked => {
+            if let Some(ref block_id) = app.selected_block_id {
+                if let MainState::Converted {
+                    file_path,
+                    document,
+                    ..
+                } = &app.main_state
+                {
+                    let mut updated_doc = document.clone();
+                    let new_text = app.block_editor.text();
+                    let cleaned = new_text.trim_end();
+                    if updated_doc.update_block_text(block_id, cleaned) {
+                        let renderer =
+                            pdf_agent_core::renderers::markdown_renderer::MarkdownRenderer;
+                        let ctx = pdf_agent_core::context::PipelineContext::new(
+                            app.config.clone(),
+                            pdf_agent_core::context::ServiceRegistry::new(),
+                        );
+                        use pdf_agent_core::renderers::traits::DocumentRenderer;
+                        match renderer.render(&updated_doc, &ctx) {
+                            Ok(new_markdown) => {
+                                let path = file_path.clone();
+                                app.history.truncate(app.history_index + 1);
+                                app.history.push((updated_doc.clone(), new_markdown.clone()));
+                                while app.history.len() > MAX_HISTORY_DEPTH {
+                                    app.history.remove(0);
+                                    if app.history_index > 0 {
+                                        app.history_index -= 1;
+                                    }
+                                }
+                                app.history_index = app.history.len().saturating_sub(1);
+                                app.main_state = MainState::Converted {
+                                    file_path: path,
+                                    markdown: new_markdown,
+                                    document: updated_doc,
+                                };
+                                app.preview.is_direct_editing = false;
+                                refresh_pdf_overlay_handle(app);
+                            }
+                            Err(e) => {
+                                app.image_error = Some(format!("Markdown render error: {}", e));
+                            }
+                        }
+                    }
+                }
+            }
+            Command::none()
+        }
+
+        // ─── Tier 2: Local Single-Block 192-DPI Re-OCR ───
+        Message::ReOcrBlockClicked => {
+            if app.preview.is_patching {
+                return Command::none();
+            }
+            if let Some(ref block_id) = app.selected_block_id {
+                if let MainState::Converted { document, .. } = &app.main_state {
+                    app.preview.is_patching = true;
+                    app.preview.is_direct_editing = false;
+                    app.image_error = None;
+                    return crate::commands::llm_commands::re_ocr_block_cmd(
+                        app.current_file_path.clone(),
+                        document.clone(),
+                        block_id.clone(),
+                        app.config.clone(),
+                    );
+                }
+            }
+            Command::none()
+        }
+
+        Message::ReOcrBlockResult(result) => {
+            app.preview.is_patching = false;
+            match result {
+                Ok((new_markdown, document_clone)) => {
+                    app.patch_preview = Some(new_markdown.clone());
+                    app.diff_mode = true;
+                    app.history.truncate(app.history_index + 1);
+                    app.history.push((document_clone, new_markdown));
+                    while app.history.len() > MAX_HISTORY_DEPTH {
+                        app.history.remove(0);
+                        if app.history_index > 0 {
+                            app.history_index -= 1;
+                        }
+                    }
+                }
+                Err(e) => {
+                    app.image_error = Some(e);
+                }
+            }
+            Command::none()
         }
 
         // ─── Diff 操作 ───
@@ -366,11 +508,31 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         // ─── Settings ───
         Message::OcrModeChanged(mode) => {
             app.config.ocr_mode = mode;
+            app.preview.settings_status = None;
             Command::none()
         }
 
         Message::OutputFormatChanged(fmt) => {
             app.config.output_format = fmt;
+            app.preview.settings_status = None;
+            Command::none()
+        }
+
+        Message::PageRangeChanged(spec) => {
+            app.config.page_range_spec = spec;
+            app.preview.settings_status = None;
+            Command::none()
+        }
+
+        Message::ModelsDirChanged(dir) => {
+            let trimmed = dir.trim();
+            app.config.models.models_dir = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+            app.runtime_readiness = RuntimeReadiness::probe(&app.config);
+            app.preview.settings_status = None;
             Command::none()
         }
 
@@ -383,21 +545,25 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             app.api_key = pdf_agent_storage::KeyringStore::new()
                 .get_api_key(&prov)
                 .unwrap_or_default();
+            app.preview.settings_status = None;
             Command::none()
         }
 
         Message::LlmModelChanged(model) => {
             app.config.llm.model_name = model;
+            app.preview.settings_status = None;
             Command::none()
         }
 
         Message::LlmBaseUrlChanged(url) => {
             app.config.llm.base_url = url;
+            app.preview.settings_status = None;
             Command::none()
         }
 
         Message::LlmKeyChanged(key) => {
             app.api_key = key;
+            app.preview.settings_status = None;
             Command::none()
         }
 
@@ -405,14 +571,22 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             if let Ok(l) = lim.parse::<i64>() {
                 app.config.llm.daily_limit = l;
             }
+            app.preview.settings_status = None;
             Command::none()
         }
 
         Message::SaveSettingsClicked => {
-            crate::commands::settings_commands::save_settings_cmd(
-                &app.config.llm.provider,
-                &app.api_key,
-            );
+            match save_settings_cmd(&app.config, &app.api_key) {
+                Ok(()) => {
+                    app.runtime_readiness = RuntimeReadiness::probe(&app.config);
+                    app.preview.settings_status = Some(
+                        "Settings saved to local SQLite storage & OS Keyring.".to_string(),
+                    );
+                }
+                Err(e) => {
+                    app.preview.settings_status = Some(format!("Failed to save settings: {}", e));
+                }
+            }
             Command::none()
         }
 

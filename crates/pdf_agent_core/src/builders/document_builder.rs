@@ -5,7 +5,9 @@ use crate::builders::quality_checker::QualityChecker;
 use crate::builders::structure_builder::StructureBuilder;
 use crate::config::PageRange;
 use crate::context::pipeline_context::PipelineContext;
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::pipeline::cancel_token::CancelToken;
+use crate::pipeline::stage::PipelineStage;
 use crate::providers::traits::DocumentProvider;
 use crate::schema::document::Document;
 use crate::schema::page::Page;
@@ -16,8 +18,19 @@ pub trait DocumentBuilder {
 
 pub struct TextDocumentBuilder;
 
-impl DocumentBuilder for TextDocumentBuilder {
-    fn build(&self, provider: &dyn DocumentProvider, ctx: &PipelineContext) -> Result<Document> {
+impl TextDocumentBuilder {
+    /// Builds the `Document` AST while emitting real per-page stage progress
+    /// and honoring cooperative cancellation between pages.
+    pub fn build_with_progress<F>(
+        &self,
+        provider: &dyn DocumentProvider,
+        ctx: &PipelineContext,
+        cancel_token: Option<&CancelToken>,
+        mut on_progress: F,
+    ) -> Result<Document>
+    where
+        F: FnMut(PipelineStage, usize),
+    {
         let page_count = provider.page_count()?;
         let page_range = PageRange::parse(&ctx.config.page_range_spec);
         let ocr_mode = ctx.config.ocr_mode.trim().to_ascii_lowercase();
@@ -31,10 +44,15 @@ impl DocumentBuilder for TextDocumentBuilder {
         let structure_builder = StructureBuilder;
 
         for page_idx in 0..page_count {
+            if cancel_token.is_some_and(|t| t.is_cancelled()) {
+                return Err(Error::Cancelled);
+            }
             if !page_range.includes(page_idx, page_count) {
                 continue;
             }
 
+            let display_page = page_idx + 1;
+            on_progress(PipelineStage::LayoutAnalysis, display_page);
             let (width, height) = provider.page_size(page_idx)?;
 
             // 1. Detect page layout at 96 DPI (normalized to PDF page point coordinates)
@@ -44,6 +62,7 @@ impl DocumentBuilder for TextDocumentBuilder {
             let mut lines = match ocr_mode.as_str() {
                 "never" => provider.extract_native_text(page_idx)?,
                 "always" => {
+                    on_progress(PipelineStage::Ocr, display_page);
                     let ocr_lines = ocr_builder.build_ocr_lines(provider, ctx, page_idx);
                     if ocr_lines.is_empty() {
                         provider.extract_native_text(page_idx)?
@@ -56,6 +75,7 @@ impl DocumentBuilder for TextDocumentBuilder {
                     let report = QualityChecker::assess_page(&native_lines, &layout_blocks);
 
                     if report.degrade_full_page {
+                        on_progress(PipelineStage::Ocr, display_page);
                         let ocr_lines = ocr_builder.build_ocr_lines(provider, ctx, page_idx);
                         if ocr_lines.is_empty() {
                             native_lines
@@ -63,8 +83,7 @@ impl DocumentBuilder for TextDocumentBuilder {
                             ocr_lines
                         }
                     } else if !report.uncovered_block_indices.is_empty() {
-                        // Hybrid page: keep healthy native lines, and run targeted 192-DPI crop OCR
-                        // ONLY on uncovered/garbled blocks (such as embedded scanned tables/equations).
+                        on_progress(PipelineStage::Ocr, display_page);
                         let mut merged_lines = native_lines;
                         for &b_idx in &report.uncovered_block_indices {
                             if let Some(target_block) = layout_blocks.get(b_idx) {
@@ -75,7 +94,6 @@ impl DocumentBuilder for TextDocumentBuilder {
                                     target_block.bbox,
                                 );
                                 if !region_ocr.is_empty() {
-                                    // Drop any garbled native fragments inside this recovered region
                                     merged_lines.retain(|l| {
                                         !(QualityChecker::line_belongs_to_box(
                                             &l.bbox,
@@ -107,6 +125,12 @@ impl DocumentBuilder for TextDocumentBuilder {
         }
 
         Ok(Document::new("extracted_document".to_string(), pages))
+    }
+}
+
+impl DocumentBuilder for TextDocumentBuilder {
+    fn build(&self, provider: &dyn DocumentProvider, ctx: &PipelineContext) -> Result<Document> {
+        self.build_with_progress(provider, ctx, None, |_, _| {})
     }
 }
 

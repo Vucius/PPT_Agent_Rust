@@ -129,3 +129,10 @@
 - [x] **③ 打磨双栏同步与局部 Block 多模态 Patch 闭环**
   - 在 `LlmRequest` 与四大供应商（OpenAI、Gemini、Anthropic、Ollama）全面支持多模态图像附件（纯 Rust RFC 4648 Base64 + `pdf_agent_pdf::encode_page_image_png`，零新增外部 crate）；提交 Block 修复反馈时自动裁剪原 PDF 对应区域的 192 DPI 图像随上下文一并发送，并校验/扣减每日 Token 配额。
   - 打通 `PreviewState` 双向比例同步滚动（`pdf_scroll` ↔ `markdown_scroll`）、页级/全文 Markdown 作用域切换、PDF 预览图上低置信度块（琥珀色框）与当前选中块（蓝色框）实时像素叠加高亮、“一键跳转下一处待复核低置信度块”以及多字节 UTF-8（中文）安全截断。
+
+### 6.3 M1–M5 全阶段收口与实机验证结果（2026-12-25）
+- [x] **M1（核心处理器修复 + 实机三样张）**：修复 `LineMergeProcessor`、`EquationProcessor`、`HeadingProcessor`、`TableProcessor`、`ListProcessor` 关键逻辑，打通 `PP-DocLayout` + `PP-OCRv5` 实机推理（定位并规避 ARM64 ORT `Level3` 动态宽度 SVTR 图优化异常）。
+- [x] **M2（PDFium 原生中文 + 双栏 XY-Cut）**：`pdf_agent_pdf` 升级为 PDFium C++ 主提取 + `lopdf` 回退，补齐康熙部首/CJK 部首补充归一化与栏优先递归 XY-Cut 阅读顺序排序。
+- [x] **M3（桌面持久化 + 三档局部修补 + 拖拽加载）**：全量配置与任务记录持久化至 OS 标准应用数据目录 SQLite（API Key 仅存 OS Keyring）；四大 LLM Provider 接入 `TokenBucket` + `408/429/5xx` 指数退避重试；桌面端支持 Tier-1 原位多行编辑 / Tier-2 离线 192 DPI 单块重扫 / Tier-3 多模态 LLM 补丁，并补齐 PDF 拖拽加载与 Settings 实时运行时/模型状态面板。
+- [x] **M4（5 类真实回归评测 + 内存调优 + 零告警）**：默认切换至官方 Apache 2.0 `PP-DocLayout-S`（4.69 MB FP32，自动兼容 `PP-DocLayout-L`），5 类真实 PDF（原生英文、原生中文双栏+表格、纯扫描中英混排、图文混排内嵌扫描表格、2 页公式+PUA 乱码降级恢复）全部实机通过，推理提速 `2.0x–2.6x`、峰值内存较 `PP-DocLayout-L-int8` 下降 `43%–65%`（纯 PDFium 原生路径峰值内存 `12.5 MB`；开启 ONNX 推理 `445–741 MB`，识别后自动释放会话）；全仓 `cargo clippy --workspace --all-targets` 与未使用依赖告警清零，工作区 `72/72` 测试全绿。
+- [x] **M5（合规与交付收口）**：根目录 `LICENSE` 统一为 Apache License 2.0、`Cargo.lock` 移出 `.gitignore` 纳入版本管理、同步 `README.md` / `models/README.md`（含 SHA-256 校验值）/ `docs/roadmap.md`，`convert_models.py` 保留归档并标注弃用说明。

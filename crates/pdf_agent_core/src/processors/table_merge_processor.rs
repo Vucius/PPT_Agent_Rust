@@ -44,7 +44,7 @@ impl DocumentProcessor for TableMergeProcessor {
                 let last_idx_prev_page = document.pages[i].blocks.len() - 1;
                 let prev_block = &mut document.pages[i].blocks[last_idx_prev_page];
 
-                prev_block.text.push_str("\n");
+                prev_block.text.push('\n');
                 prev_block.text.push_str(&next_text);
                 prev_block.lines.append(&mut next_lines);
 

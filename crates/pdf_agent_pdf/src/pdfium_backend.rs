@@ -74,6 +74,10 @@ fn platform_app_lib_dir() -> Option<PathBuf> {
     }
 }
 
+pub fn is_pdfium_available() -> bool {
+    get_pdfium().is_ok()
+}
+
 pub fn get_pdfium() -> std::result::Result<Pdfium, String> {
     let mut errors = Vec::new();
 

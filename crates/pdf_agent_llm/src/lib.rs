@@ -35,15 +35,33 @@ pub fn create_llm_service(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[tokio::test]
     async fn test_create_llm_service() {
+        // Bind an isolated loopback server returning 400 Bad Request (non-retryable)
+        // so tests never touch external networks or hang on exponential backoff.
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            for _ in 0..4 {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let mut buf = [0u8; 2048];
+                    let _ = socket.read(&mut buf).await;
+                    let resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest";
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
         let providers = vec!["mock", "openai", "gemini", "anthropic", "ollama", "unknown"];
+        let base_url = format!("http://{}", addr);
         for provider in providers {
             let service = create_llm_service(
                 provider,
                 "api-key-test".to_string(),
-                "https://api.test.com".to_string(),
+                base_url.clone(),
                 "model-test".to_string(),
             );
             // Verify we got a service (just running this ensures it doesn't panic)
@@ -57,5 +75,6 @@ mod tests {
             }).await;
             assert!(res.is_err() || provider == "mock" || provider == "unknown");
         }
+        let _ = server.await;
     }
 }

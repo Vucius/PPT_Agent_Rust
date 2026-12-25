@@ -9,7 +9,10 @@ pub struct PreviewState {
     #[allow(dead_code)]
     pub zoom_level: f32,
     pub is_patching: bool,
+    pub is_direct_editing: bool,
     pub tokens_used_today: i64,
+    pub settings_status: Option<String>,
+    pub recent_jobs_count: usize,
 }
 
 impl Default for PreviewState {
@@ -21,7 +24,10 @@ impl Default for PreviewState {
             page_scope_only: true,
             zoom_level: 1.0,
             is_patching: false,
+            is_direct_editing: false,
             tokens_used_today: 0,
+            settings_status: None,
+            recent_jobs_count: 0,
         }
     }
 }

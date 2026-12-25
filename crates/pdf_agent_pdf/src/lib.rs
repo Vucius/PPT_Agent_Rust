@@ -12,4 +12,5 @@ pub use error::{Error, Result};
 pub use page_cache::PageCache;
 pub use page_image::{encode_page_image_png, RenderDpi};
 pub use pdf_provider::PdfProvider;
+pub use pdfium_backend::is_pdfium_available;
 pub use text_normalizer::{garbled_ratio, is_garbled, normalize_text};
