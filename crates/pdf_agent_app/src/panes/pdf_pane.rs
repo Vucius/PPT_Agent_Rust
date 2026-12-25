@@ -3,22 +3,13 @@ use crate::state::preview_state::pdf_scroll_id;
 use crate::theme::BOLD_FONT;
 use iced::widget::{button, column, row, scrollable, text, Space};
 use iced::{Color, Element, Length};
-use pdf_agent_core::schema::bbox::BBox;
-
-pub struct PdfOverlayData {
-    pub page_width: f64,
-    pub page_height: f64,
-    pub review_boxes: Vec<BBox>,
-    pub selected_box: Option<BBox>,
-}
 
 pub fn view<'a>(
     total_pages: usize,
     current_page: usize,
     is_loading_image: bool,
     image_error: Option<&'a str>,
-    rendered_image: Option<&'a pdf_agent_core::providers::traits::PageImage>,
-    overlay: Option<PdfOverlayData>,
+    cached_handle: Option<&'a iced::widget::image::Handle>,
 ) -> Element<'a, Message> {
     if total_pages == 0 {
         return column![
@@ -45,23 +36,8 @@ pub fn view<'a>(
         .align_items(iced::Alignment::Center)
         .width(Length::Fill)
         .into()
-    } else if let Some(img) = rendered_image {
-        let display_img = if let Some(ov) = overlay {
-            img.with_block_overlays(
-                ov.page_width,
-                ov.page_height,
-                &ov.review_boxes,
-                ov.selected_box,
-            )
-        } else {
-            img.clone()
-        };
-        let handle = iced::widget::image::Handle::from_pixels(
-            display_img.width,
-            display_img.height,
-            display_img.bytes,
-        );
-        let image_widget = iced::widget::Image::new(handle).width(Length::Fill);
+    } else if let Some(handle) = cached_handle {
+        let image_widget = iced::widget::Image::new(handle.clone()).width(Length::Fill);
         scrollable(image_widget)
             .id(pdf_scroll_id())
             .on_scroll(Message::PdfScrolled)

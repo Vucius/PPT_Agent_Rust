@@ -1,5 +1,5 @@
 use crate::message::Message;
-use iced::widget::{button, row, text_input};
+use iced::widget::{button, row, text, text_input};
 use iced::{Element, Length};
 
 pub fn view<'a>(
@@ -18,18 +18,44 @@ pub fn view<'a>(
         "Cropping PDF region & generating multimodal LLM patch...".to_string()
     } else if let Some(id) = selected_block_id {
         let short_id: String = id.chars().take(16).collect();
-        format!("Multimodal feedback on Block {} (192-DPI crop + context)...", short_id)
+        format!(
+            "Multimodal feedback on Block {} (192-DPI crop + context)...",
+            short_id
+        )
     } else {
         "Select a block above to inspect on PDF & request multimodal LLM patch...".to_string()
     };
 
-    row![
+    let mut bar = row![
         text_input(&feedback_label, feedback_input)
             .on_input(Message::FeedbackInputChanged)
             .on_submit(Message::SubmitFeedbackClicked),
-        submit_btn
     ]
-    .spacing(10)
-    .width(Length::Fill)
-    .into()
+    .spacing(8)
+    .align_items(iced::Alignment::Center)
+    .width(Length::Fill);
+
+    if is_block_selected && !is_patching {
+        bar = bar
+            .push(
+                button(text("Fix OCR").size(12)).on_press(Message::FeedbackInputChanged(
+                    "Fix OCR typos and garbled characters accurately from the cropped PDF image."
+                        .to_string(),
+                )),
+            )
+            .push(
+                button(text("Fix Table").size(12)).on_press(Message::FeedbackInputChanged(
+                    "Reconstruct this region as a clean, aligned Markdown table matching the cropped PDF image."
+                        .to_string(),
+                )),
+            )
+            .push(
+                button(text("Fix Math").size(12)).on_press(Message::FeedbackInputChanged(
+                    "Transcribe all mathematical formulas in valid LaTeX from the cropped PDF image."
+                        .to_string(),
+                )),
+            );
+    }
+
+    bar.push(submit_btn).into()
 }

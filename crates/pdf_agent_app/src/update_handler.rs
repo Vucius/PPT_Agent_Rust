@@ -33,6 +33,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             app.current_page_index = 0;
             app.total_pages = page_count;
             app.rendered_page_image = None;
+            app.cached_pdf_handle = None;
             app.is_loading_image = true;
             app.image_error = None;
             crate::commands::file_commands::render_page_cmd(path, 0, 150)
@@ -52,6 +53,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                     app.current_page_index = page_index;
                     app.is_loading_image = true;
                     app.image_error = None;
+                    app.cached_pdf_handle = None;
                     app.preview.pdf_scroll_offset = 0.0;
                     app.preview.markdown_scroll_offset = 0.0;
 
@@ -79,6 +81,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             if page_index == app.current_page_index {
                 app.rendered_page_image = Some(image);
                 app.is_loading_image = false;
+                refresh_pdf_overlay_handle(app);
             }
             Command::none()
         }
@@ -125,7 +128,9 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                     find_next_review_block(document, app.selected_block_id.as_deref())
                 {
                     app.selected_block_id = Some(next_id);
-                    return sync_to_block_position(app, target_page, ratio_y);
+                    let cmd = sync_to_block_position(app, target_page, ratio_y);
+                    refresh_pdf_overlay_handle(app);
+                    return cmd;
                 }
             }
             Command::none()
@@ -195,6 +200,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                 app.selected_block_id = None;
                 app.diff_mode = false;
                 app.patch_preview = None;
+                refresh_pdf_overlay_handle(app);
             }
             Command::none()
         }
@@ -278,22 +284,26 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
 
         Message::BlockSelected(id_opt) => {
             app.selected_block_id = id_opt.clone();
+            let mut cmd = Command::none();
             if let Some(ref block_id) = id_opt {
                 let target_loc = if let MainState::Converted { document, .. } = &app.main_state {
-                    document.find_block_location(block_id).map(|(p_idx, page, _, b, _)| {
-                        let ratio = (((b.bbox.y0 + b.bbox.y1) * 0.5) / page.height.max(1.0))
-                            .clamp(0.0, 1.0) as f32;
-                        (p_idx, ratio)
-                    })
+                    document
+                        .find_block_location(block_id)
+                        .map(|(p_idx, page, _, b, _)| {
+                            let ratio = (((b.bbox.y0 + b.bbox.y1) * 0.5) / page.height.max(1.0))
+                                .clamp(0.0, 1.0) as f32;
+                            (p_idx, ratio)
+                        })
                 } else {
                     None
                 };
 
                 if let Some((target_page, ratio_y)) = target_loc {
-                    return sync_to_block_position(app, target_page, ratio_y);
+                    cmd = sync_to_block_position(app, target_page, ratio_y);
                 }
             }
-            Command::none()
+            refresh_pdf_overlay_handle(app);
+            cmd
         }
 
         // ─── Diff 操作 ───
@@ -309,6 +319,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                     document: doc.clone(),
                 };
             }
+            refresh_pdf_overlay_handle(app);
             Command::none()
         }
 
@@ -331,6 +342,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                         document: doc.clone(),
                     };
                 }
+                refresh_pdf_overlay_handle(app);
             }
             Command::none()
         }
@@ -346,6 +358,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                         document: doc.clone(),
                     };
                 }
+                refresh_pdf_overlay_handle(app);
             }
             Command::none()
         }
@@ -466,6 +479,49 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
     }
 }
 
+/// Rebuilds the pre-composited `iced::widget::image::Handle` with low-confidence (amber) and
+/// active selected (blue) bounding boxes whenever the underlying page image, document, or
+/// selection changes — avoiding per-frame RGBA pixel copying in `pdf_pane::view`.
+fn refresh_pdf_overlay_handle(app: &mut App) {
+    let Some(ref img) = app.rendered_page_image else {
+        app.cached_pdf_handle = None;
+        return;
+    };
+
+    let display_img = if let MainState::Converted { document, .. } = &app.main_state {
+        if let Some(page) = document
+            .pages
+            .iter()
+            .find(|p| p.index == app.current_page_index)
+            .or_else(|| document.pages.get(app.current_page_index))
+        {
+            let review_boxes: Vec<_> = page
+                .blocks
+                .iter()
+                .filter(|b| b.needs_review)
+                .map(|b| b.bbox)
+                .collect();
+            let selected_box = app.selected_block_id.as_deref().and_then(|sel_id| {
+                page.blocks
+                    .iter()
+                    .find(|b| b.id == sel_id)
+                    .map(|b| b.bbox)
+            });
+            img.with_block_overlays(page.width, page.height, &review_boxes, selected_box)
+        } else {
+            img.clone()
+        }
+    } else {
+        img.clone()
+    };
+
+    app.cached_pdf_handle = Some(iced::widget::image::Handle::from_pixels(
+        display_img.width,
+        display_img.height,
+        display_img.bytes,
+    ));
+}
+
 fn sync_to_block_position(app: &mut App, target_page: usize, ratio_y: f32) -> Command<Message> {
     let clamped_y = ratio_y.clamp(0.0, 1.0);
     app.preview.pdf_scroll_offset = clamped_y;
@@ -495,6 +551,7 @@ fn sync_to_block_position(app: &mut App, target_page: usize, ratio_y: f32) -> Co
             app.current_page_index = target_page;
             app.is_loading_image = true;
             app.image_error = None;
+            app.cached_pdf_handle = None;
             cmds.insert(
                 0,
                 crate::commands::file_commands::render_page_cmd(

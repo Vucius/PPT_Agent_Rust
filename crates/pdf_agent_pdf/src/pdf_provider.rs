@@ -1,7 +1,7 @@
 use crate::error::Result;
 use crate::native_text::NativeTextExtractor;
 use crate::page_cache::PageCache;
-use lopdf::Document as LopdfDoc;
+use lopdf::{Document as LopdfDoc, Object, ObjectId};
 use pdf_agent_core::providers::traits::{DocumentProvider, PageImage};
 use pdf_agent_core::schema::line::Line;
 use std::path::Path;
@@ -24,6 +24,75 @@ impl PdfProvider {
             render_cache: Mutex::new(PageCache::new(4)),
         })
     }
+
+    fn resolve_object<'a>(doc: &'a LopdfDoc, obj: &'a Object) -> Option<&'a Object> {
+        match obj {
+            Object::Reference(id) => doc.get_object(*id).ok(),
+            other => Some(other),
+        }
+    }
+
+    fn parse_pdf_box(doc: &LopdfDoc, obj: &Object) -> Option<(f64, f64)> {
+        let resolved = Self::resolve_object(doc, obj)?;
+        let arr = resolved.as_array().ok()?;
+        if arr.len() < 4 {
+            return None;
+        }
+        let num = |o: &Object| -> Option<f64> {
+            match Self::resolve_object(doc, o)? {
+                Object::Real(f) => Some(*f as f64),
+                Object::Integer(i) => Some(*i as f64),
+                _ => None,
+            }
+        };
+        let x0 = num(&arr[0])?;
+        let y0 = num(&arr[1])?;
+        let x1 = num(&arr[2])?;
+        let y1 = num(&arr[3])?;
+        let w = (x1 - x0).abs();
+        let h = (y1 - y0).abs();
+        if w > 1.0 && h > 1.0 {
+            Some((w, h))
+        } else {
+            None
+        }
+    }
+
+    /// Resolves effective page dimensions by checking `CropBox` then `MediaBox`,
+    /// walking up the PDF `Parent` page-tree nodes for inherited boxes.
+    fn resolve_page_dimensions(doc: &LopdfDoc, start_page_id: ObjectId) -> (f64, f64) {
+        let mut current_id = Some(start_page_id);
+        let mut hops = 0usize;
+
+        while let Some(id) = current_id {
+            if hops >= 16 {
+                break;
+            }
+            hops += 1;
+
+            let Ok(dict) = doc.get_object(id).and_then(|o| o.as_dict()) else {
+                break;
+            };
+
+            if let Ok(crop_obj) = dict.get(b"CropBox") {
+                if let Some(dims) = Self::parse_pdf_box(doc, crop_obj) {
+                    return dims;
+                }
+            }
+            if let Ok(media_obj) = dict.get(b"MediaBox") {
+                if let Some(dims) = Self::parse_pdf_box(doc, media_obj) {
+                    return dims;
+                }
+            }
+
+            current_id = dict
+                .get(b"Parent")
+                .ok()
+                .and_then(|p| p.as_reference().ok());
+        }
+
+        (595.0, 842.0)
+    }
 }
 
 impl DocumentProvider for PdfProvider {
@@ -37,27 +106,7 @@ impl DocumentProvider for PdfProvider {
             pdf_agent_core::error::Error::Pdf(format!("Page {} not found", page_num))
         })?;
 
-        let page_dict = self
-            .doc
-            .get_object(page_id)
-            .map_err(|e| pdf_agent_core::error::Error::Pdf(e.to_string()))?
-            .as_dict()
-            .map_err(|e| pdf_agent_core::error::Error::Pdf(e.to_string()))?;
-
-        let media_box = page_dict
-            .get(b"MediaBox")
-            .ok()
-            .and_then(|obj| obj.as_array().ok())
-            .map(|arr| {
-                let x0 = arr[0].as_float().map(|f| f as f64).unwrap_or(0.0);
-                let y0 = arr[1].as_float().map(|f| f as f64).unwrap_or(0.0);
-                let x1 = arr[2].as_float().map(|f| f as f64).unwrap_or(595.0);
-                let y1 = arr[3].as_float().map(|f| f as f64).unwrap_or(842.0);
-                (x1 - x0, y1 - y0)
-            })
-            .unwrap_or((595.0, 842.0));
-
-        Ok(media_box)
+        Ok(Self::resolve_page_dimensions(&self.doc, page_id))
     }
 
     fn render_page(&self, page_index: usize, dpi: u32) -> pdf_agent_core::Result<PageImage> {
@@ -85,5 +134,22 @@ impl DocumentProvider for PdfProvider {
         let lines = NativeTextExtractor::extract_page_text(&self.doc, page_num, height)
             .map_err(|e| pdf_agent_core::error::Error::Pdf(e.to_string()))?;
         Ok(lines)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_integer_letter_mediabox() {
+        let doc = LopdfDoc::with_version("1.5");
+        let letter_box = Object::Array(vec![
+            Object::Integer(0),
+            Object::Integer(0),
+            Object::Integer(612),
+            Object::Integer(792),
+        ]);
+        assert_eq!(PdfProvider::parse_pdf_box(&doc, &letter_box), Some((612.0, 792.0)));
     }
 }

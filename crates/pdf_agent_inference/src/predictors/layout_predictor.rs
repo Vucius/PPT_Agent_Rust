@@ -2,6 +2,7 @@ use crate::image_preprocess::{decode_page_image, normalize_to_nchw};
 use crate::model_manager::ModelManager;
 use crate::postprocess::{extract_layout_boxes_from_detector, extract_layout_boxes_from_segmap};
 use crate::types::layout_box::class_label_to_block_type;
+use ndarray::arr2;
 use ort::value::Value;
 use pdf_agent_core::config::ModelConfig;
 use pdf_agent_core::providers::traits::LayoutProvider;
@@ -56,30 +57,89 @@ impl LayoutProvider for LayoutPredictor {
         let img = decode_page_image(page_image, width, height)
             .map_err(|e| pdf_agent_core::error::Error::Inference(e.to_string()))?;
 
-        // Lightweight PP-DocLayout / PicoDet / RT-DETR models typically expect 640x640,
-        // while legacy SegFormer layout models expect 1024x1024.
-        let is_lightweight_det = loaded_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.contains("pp_doclayout") || n.contains("yolo") || n.contains("picodet"))
-            .unwrap_or(false);
+        // Inspect ONNX session inputs so we dynamically support:
+        // - 3-input PP-DocLayout / PaddleDetection (`im_shape`, `image`, `scale_factor`)
+        // - 2-input PaddleDetection (`image`, `scale_factor`)
+        // - 1-input DocLayout-YOLO / RT-DETR (`images` 640x640) or legacy SegFormer (`1024x1024`)
+        let input_names: Vec<String> = session
+            .inputs
+            .iter()
+            .map(|inp| inp.name.to_ascii_lowercase())
+            .collect();
+
+        let is_lightweight_det = input_names.len() >= 2
+            || loaded_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| {
+                    let lower = n.to_ascii_lowercase();
+                    lower.contains("pp_doclayout")
+                        || lower.contains("doclayout")
+                        || lower.contains("yolo")
+                        || lower.contains("picodet")
+                        || lower.contains("rtdetr")
+                })
+                .unwrap_or(false);
+
         let (target_h, target_w) = if is_lightweight_det {
             (640u32, 640u32)
         } else {
             (1024u32, 1024u32)
         };
 
-        let input_array = normalize_to_nchw(&img, target_h, target_w);
-        let input_value = Value::from_array(input_array).map_err(|e| {
-            pdf_agent_core::error::Error::Inference(format!("Failed to create layout tensor: {:?}", e))
-        })?;
+        let img_dyn = normalize_to_nchw(&img, target_h, target_w).into_dyn();
+        // Keep `scale_factor = [1.0, 1.0]` so PaddleDetection outputs stay in `[0..target_w, 0..target_h]`
+        // and rescale cleanly to `(page_w, page_h)` in `extract_layout_boxes_from_detector`.
+        let im_shape_dyn = arr2(&[[target_h as f32, target_w as f32]]).into_dyn();
+        let scale_factor_dyn = arr2(&[[1.0f32, 1.0f32]]).into_dyn();
 
-        let outputs = session.run(ort::inputs![input_value]).map_err(|e| {
+        let tensor_for_name = |name: &str| {
+            if name.contains("im_shape") || name.contains("shape") {
+                Value::from_array(im_shape_dyn.clone())
+            } else if name.contains("scale") {
+                Value::from_array(scale_factor_dyn.clone())
+            } else {
+                Value::from_array(img_dyn.clone())
+            }
+            .map_err(|e| {
+                pdf_agent_core::error::Error::Inference(format!(
+                    "Failed to create layout input tensor '{}': {:?}",
+                    name, e
+                ))
+            })
+        };
+
+        let outputs = match input_names.len() {
+            3 => {
+                let v0 = tensor_for_name(&input_names[0])?;
+                let v1 = tensor_for_name(&input_names[1])?;
+                let v2 = tensor_for_name(&input_names[2])?;
+                session.run(ort::inputs![v0, v1, v2])
+            }
+            2 => {
+                let v0 = tensor_for_name(&input_names[0])?;
+                let v1 = tensor_for_name(&input_names[1])?;
+                session.run(ort::inputs![v0, v1])
+            }
+            _ => {
+                let v0 = Value::from_array(img_dyn).map_err(|e| {
+                    pdf_agent_core::error::Error::Inference(format!(
+                        "Failed to create layout tensor: {:?}",
+                        e
+                    ))
+                })?;
+                session.run(ort::inputs![v0])
+            }
+        }
+        .map_err(|e| {
             pdf_agent_core::error::Error::Inference(format!("ONNX layout run failed: {:?}", e))
         })?;
 
         let output_tensor = outputs[0].try_extract_tensor::<f32>().map_err(|e| {
-            pdf_agent_core::error::Error::Inference(format!("Failed to extract layout output: {:?}", e))
+            pdf_agent_core::error::Error::Inference(format!(
+                "Failed to extract layout output: {:?}",
+                e
+            ))
         })?;
 
         let shape_slice: &[i64] = &*output_tensor.0;

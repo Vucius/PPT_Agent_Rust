@@ -1,7 +1,6 @@
 use crate::components;
 use crate::message::Message;
 use crate::panes;
-use crate::panes::pdf_pane::PdfOverlayData;
 use crate::state::main_state::MainState;
 use crate::state::PreviewState;
 use crate::theme::BOLD_FONT;
@@ -14,7 +13,7 @@ pub fn view<'a>(
     feedback_input: &'a str,
     current_page: usize,
     total_pages: usize,
-    rendered_image: Option<&'a pdf_agent_core::providers::traits::PageImage>,
+    cached_pdf_handle: Option<&'a iced::widget::image::Handle>,
     is_loading_image: bool,
     image_error: Option<&'a str>,
     selected_block_id: Option<&'a str>,
@@ -25,44 +24,13 @@ pub fn view<'a>(
     config: &'a pdf_agent_core::config::PipelineConfig,
     preview: &'a PreviewState,
 ) -> Element<'a, Message> {
-    let overlay = if let MainState::Converted { document, .. } = state {
-        document
-            .pages
-            .iter()
-            .find(|p| p.index == current_page)
-            .or_else(|| document.pages.get(current_page))
-            .map(|page| {
-                let review_boxes = page
-                    .blocks
-                    .iter()
-                    .filter(|b| b.needs_review)
-                    .map(|b| b.bbox)
-                    .collect();
-                let selected_box = selected_block_id.and_then(|sel_id| {
-                    page.blocks
-                        .iter()
-                        .find(|b| b.id == sel_id)
-                        .map(|b| b.bbox)
-                });
-                PdfOverlayData {
-                    page_width: page.width,
-                    page_height: page.height,
-                    review_boxes,
-                    selected_box,
-                }
-            })
-    } else {
-        None
-    };
-
-    // 1. Build the left panel (PDF Preview & Navigation with BBox Overlays)
+    // 1. Build the left panel (PDF Preview & Navigation using cached BBox Overlay handle)
     let left_content = panes::pdf_pane::view(
         total_pages,
         current_page,
         is_loading_image,
         image_error,
-        rendered_image,
-        overlay,
+        cached_pdf_handle,
     );
     let left = column![left_content]
         .width(Length::FillPortion(1))
