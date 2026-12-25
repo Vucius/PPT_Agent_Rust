@@ -78,6 +78,52 @@ pub fn crop_region_rgb(
     Some((cropped, clamped_bbox))
 }
 
+/// Resizes and converts an `RgbImage` to `[1, 3, H, W]` in `[0.0, 1.0]` RGB float space
+/// (expected by PaddleDetection RT-DETR / PP-DocLayout-L / YOLO object detectors).
+pub fn normalize_unit_rgb_nchw(img: &RgbImage, target_h: u32, target_w: u32) -> Array4<f32> {
+    let resized = if img.width() != target_w || img.height() != target_h {
+        resize_image(img, target_w, target_h)
+    } else {
+        img.clone()
+    };
+
+    let mut array = Array4::<f32>::zeros((1, 3, target_h as usize, target_w as usize));
+    for y in 0..target_h {
+        for x in 0..target_w {
+            let pixel = resized.get_pixel(x, y);
+            array[[0, 0, y as usize, x as usize]] = pixel[0] as f32 / 255.0;
+            array[[0, 1, y as usize, x as usize]] = pixel[1] as f32 / 255.0;
+            array[[0, 2, y as usize, x as usize]] = pixel[2] as f32 / 255.0;
+        }
+    }
+    array
+}
+
+/// Resizes and applies ImageNet normalization in BGR channel order `[1, 3, H, W]`
+/// (matches official PaddleOCR `PP-OCRv5_mobile_det` `img_mode: BGR` spec).
+pub fn normalize_bgr_imagenet_nchw(img: &RgbImage, target_h: u32, target_w: u32) -> Array4<f32> {
+    let resized = if img.width() != target_w || img.height() != target_h {
+        resize_image(img, target_w, target_h)
+    } else {
+        img.clone()
+    };
+
+    let mut array = Array4::<f32>::zeros((1, 3, target_h as usize, target_w as usize));
+    for y in 0..target_h {
+        for x in 0..target_w {
+            let pixel = resized.get_pixel(x, y);
+            // Channel order: B, G, R
+            array[[0, 0, y as usize, x as usize]] =
+                ((pixel[2] as f32 / 255.0) - IMAGENET_MEAN[0]) / IMAGENET_STD[0];
+            array[[0, 1, y as usize, x as usize]] =
+                ((pixel[1] as f32 / 255.0) - IMAGENET_MEAN[1]) / IMAGENET_STD[1];
+            array[[0, 2, y as usize, x as usize]] =
+                ((pixel[0] as f32 / 255.0) - IMAGENET_MEAN[2]) / IMAGENET_STD[2];
+        }
+    }
+    array
+}
+
 pub fn normalize_to_nchw(img: &RgbImage, target_h: u32, target_w: u32) -> Array4<f32> {
     let resized = if img.width() != target_w || img.height() != target_h {
         resize_image(img, target_w, target_h)
@@ -101,7 +147,7 @@ pub fn normalize_to_nchw(img: &RgbImage, target_h: u32, target_w: u32) -> Array4
 }
 
 /// Aspect-ratio-preserving preprocess for lightweight CTC OCR recognition models
-/// (such as PP-OCRv5 SVTR/CRNN expecting `[1, 3, 48, W]` normalized to `[-1, 1]`).
+/// (matches official `PP-OCRv5_mobile_rec`: BGR order, `[1, 3, 48, W]`, normalized to `[-1, 1]`).
 pub fn normalize_ctc_line_nchw(img: &RgbImage, target_h: u32, max_w: u32) -> Array4<f32> {
     let safe_h = target_h.max(8);
     let aspect = if img.height() > 0 {
@@ -119,9 +165,10 @@ pub fn normalize_ctc_line_nchw(img: &RgbImage, target_h: u32, max_w: u32) -> Arr
     for y in 0..resized.height() {
         for x in 0..resized.width() {
             let pixel = resized.get_pixel(x, y);
-            array[[0, 0, y as usize, x as usize]] = (pixel[0] as f32 / 255.0 - 0.5) / 0.5;
+            // Official PP-OCRv5 RecResizeImg expects BGR channels in [-1, 1]
+            array[[0, 0, y as usize, x as usize]] = (pixel[2] as f32 / 255.0 - 0.5) / 0.5;
             array[[0, 1, y as usize, x as usize]] = (pixel[1] as f32 / 255.0 - 0.5) / 0.5;
-            array[[0, 2, y as usize, x as usize]] = (pixel[2] as f32 / 255.0 - 0.5) / 0.5;
+            array[[0, 2, y as usize, x as usize]] = (pixel[0] as f32 / 255.0 - 0.5) / 0.5;
         }
     }
 

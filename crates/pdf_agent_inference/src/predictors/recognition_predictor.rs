@@ -78,7 +78,7 @@ impl RecognitionPredictor {
             }
         };
 
-        let input_array = normalize_ctc_line_nchw(crop, 48, 640);
+        let input_array = normalize_ctc_line_nchw(crop, 48, 1600);
         let input_value = match Value::from_array(input_array) {
             Ok(v) => v,
             Err(_) => {

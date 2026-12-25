@@ -1,4 +1,4 @@
-use crate::image_preprocess::{decode_page_image, normalize_to_nchw};
+use crate::image_preprocess::{decode_page_image, normalize_to_nchw, normalize_unit_rgb_nchw};
 use crate::model_manager::ModelManager;
 use crate::postprocess::{extract_layout_boxes_from_detector, extract_layout_boxes_from_segmap};
 use crate::types::layout_box::class_label_to_block_type;
@@ -62,9 +62,9 @@ impl LayoutProvider for LayoutPredictor {
         // - 2-input PaddleDetection (`image`, `scale_factor`)
         // - 1-input DocLayout-YOLO / RT-DETR (`images` 640x640) or legacy SegFormer (`1024x1024`)
         let input_names: Vec<String> = session
-            .inputs
+            .inputs()
             .iter()
-            .map(|inp| inp.name.to_ascii_lowercase())
+            .map(|inp| inp.name().to_ascii_lowercase())
             .collect();
 
         let is_lightweight_det = input_names.len() >= 2
@@ -87,7 +87,11 @@ impl LayoutProvider for LayoutPredictor {
             (1024u32, 1024u32)
         };
 
-        let img_dyn = normalize_to_nchw(&img, target_h, target_w).into_dyn();
+        let img_dyn = if is_lightweight_det {
+            normalize_unit_rgb_nchw(&img, target_h, target_w).into_dyn()
+        } else {
+            normalize_to_nchw(&img, target_h, target_w).into_dyn()
+        };
         // Keep `scale_factor = [1.0, 1.0]` so PaddleDetection outputs stay in `[0..target_w, 0..target_h]`
         // and rescale cleanly to `(page_w, page_h)` in `extract_layout_boxes_from_detector`.
         let im_shape_dyn = arr2(&[[target_h as f32, target_w as f32]]).into_dyn();

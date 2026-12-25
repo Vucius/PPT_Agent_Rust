@@ -6,6 +6,7 @@ pub struct PreviewState {
     pub markdown_scroll_offset: f32,
     pub sync_enabled: bool,
     pub page_scope_only: bool,
+    #[allow(dead_code)]
     pub zoom_level: f32,
     pub is_patching: bool,
     pub tokens_used_today: i64,

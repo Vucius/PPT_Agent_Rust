@@ -1,4 +1,4 @@
-use crate::image_preprocess::{decode_page_image, normalize_to_nchw};
+use crate::image_preprocess::{decode_page_image, normalize_bgr_imagenet_nchw};
 use crate::model_manager::ModelManager;
 use crate::postprocess::extract_text_boxes_from_prob_map;
 use crate::types::detection_box::{DetectionBox, DetectionLabel};
@@ -61,7 +61,7 @@ impl DetectionPredictor {
         let net_w = (((img.width() as f32 * scale) as u32 / 32) * 32).clamp(32, max_side);
         let net_h = (((img.height() as f32 * scale) as u32 / 32) * 32).clamp(32, max_side);
 
-        let input_array = normalize_to_nchw(img, net_h, net_w);
+        let input_array = normalize_bgr_imagenet_nchw(img, net_h, net_w);
         let input_value = match Value::from_array(input_array) {
             Ok(v) => v,
             Err(_) => return Vec::new(),
