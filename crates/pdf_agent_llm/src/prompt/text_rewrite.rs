@@ -18,6 +18,7 @@ pub fn build_text_rewrite_prompt(
         temperature: Some(0.3),
         max_tokens: Some(2048),
         json_mode: false,
+        images: Vec::new(),
     }
 }
 

@@ -19,12 +19,27 @@ impl Document {
     }
 
     pub fn find_block_with_context(&self, block_id: &str) -> Option<(Option<&crate::schema::block::Block>, &crate::schema::block::Block, Option<&crate::schema::block::Block>)> {
+        self.find_block_location(block_id)
+            .map(|(_, _, prev, target, next)| (prev, target, next))
+    }
+
+    /// Finds a block by ID along with its owning PDF `page.index`, `&Page`, and neighboring blocks.
+    pub fn find_block_location(
+        &self,
+        block_id: &str,
+    ) -> Option<(
+        usize,
+        &crate::schema::page::Page,
+        Option<&crate::schema::block::Block>,
+        &crate::schema::block::Block,
+        Option<&crate::schema::block::Block>,
+    )> {
         for page in &self.pages {
             for (i, block) in page.blocks.iter().enumerate() {
                 if block.id == block_id {
                     let prev = if i > 0 { page.blocks.get(i - 1) } else { None };
                     let next = page.blocks.get(i + 1);
-                    return Some((prev, block, next));
+                    return Some((page.index, page, prev, block, next));
                 }
             }
         }
@@ -36,6 +51,8 @@ impl Document {
             for block in &mut page.blocks {
                 if block.id == block_id {
                     block.text = new_text.to_string();
+                    block.confidence = 1.0;
+                    block.needs_review = false;
                     return true;
                 }
             }

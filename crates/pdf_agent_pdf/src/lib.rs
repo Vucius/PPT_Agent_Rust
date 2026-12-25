@@ -9,6 +9,7 @@ pub mod page_cache;
 pub mod text_normalizer;
 
 pub use error::{Error, Result};
-pub use pdf_provider::PdfProvider;
 pub use page_cache::PageCache;
-pub use text_normalizer::{normalize_text, is_garbled};
+pub use page_image::{encode_page_image_png, RenderDpi};
+pub use pdf_provider::PdfProvider;
+pub use text_normalizer::{garbled_ratio, is_garbled, normalize_text};

@@ -1,13 +1,16 @@
 use crate::error::Result;
 use crate::native_text::NativeTextExtractor;
+use crate::page_cache::PageCache;
 use lopdf::Document as LopdfDoc;
 use pdf_agent_core::providers::traits::{DocumentProvider, PageImage};
 use pdf_agent_core::schema::line::Line;
 use std::path::Path;
+use std::sync::Mutex;
 
 pub struct PdfProvider {
     doc: LopdfDoc,
     file_path: std::path::PathBuf,
+    render_cache: Mutex<PageCache>,
 }
 
 impl PdfProvider {
@@ -16,6 +19,9 @@ impl PdfProvider {
         Ok(Self {
             doc,
             file_path: path.as_ref().to_path_buf(),
+            // Small LRU cache (4 entries) avoids re-rasterizing the same 192-DPI page
+            // when cropping multiple embedded scanned tables/equations on one page.
+            render_cache: Mutex::new(PageCache::new(4)),
         })
     }
 }
@@ -55,8 +61,22 @@ impl DocumentProvider for PdfProvider {
     }
 
     fn render_page(&self, page_index: usize, dpi: u32) -> pdf_agent_core::Result<PageImage> {
-        crate::page_render::render_pdf_page(&self.file_path, page_index, dpi)
-            .map_err(|e| pdf_agent_core::error::Error::Pdf(e.to_string()))
+        {
+            let mut cache = self.render_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = cache.get(page_index, dpi) {
+                return Ok(cached.clone());
+            }
+        }
+
+        let rendered = crate::page_render::render_pdf_page(&self.file_path, page_index, dpi)
+            .map_err(|e| pdf_agent_core::error::Error::Pdf(e.to_string()))?;
+
+        {
+            let mut cache = self.render_cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.insert(page_index, dpi, rendered.clone());
+        }
+
+        Ok(rendered)
     }
 
     fn extract_native_text(&self, page_index: usize) -> pdf_agent_core::Result<Vec<Line>> {

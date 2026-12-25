@@ -34,10 +34,30 @@ impl LlmService for OpenAiLlmService {
                 "content": system
             }));
         }
-        messages.push(json!({
-            "role": "user",
-            "content": request.user_prompt
-        }));
+
+        if request.images.is_empty() {
+            messages.push(json!({
+                "role": "user",
+                "content": request.user_prompt
+            }));
+        } else {
+            let mut content_parts = vec![json!({
+                "type": "text",
+                "text": request.user_prompt
+            })];
+            for img in &request.images {
+                content_parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:{};base64,{}", img.mime_type, img.data_base64)
+                    }
+                }));
+            }
+            messages.push(json!({
+                "role": "user",
+                "content": content_parts
+            }));
+        }
 
         let mut body = json!({
             "model": self.model_name,

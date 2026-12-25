@@ -71,6 +71,8 @@ pub struct PipelineConfig {
     pub output_format: String,
     pub llm: LlmConfig,
     pub page_range_spec: String,
+    #[serde(default)]
+    pub models: crate::config::ModelConfig,
 }
 
 impl Default for PipelineConfig {
@@ -80,6 +82,7 @@ impl Default for PipelineConfig {
             output_format: "markdown".to_string(),
             llm: LlmConfig::default(),
             page_range_spec: "all".to_string(),
+            models: crate::config::ModelConfig::default(),
         }
     }
 }

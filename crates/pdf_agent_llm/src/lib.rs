@@ -10,7 +10,7 @@ pub use service::MockLlmService;
 pub use providers::{OpenAiLlmService, GeminiLlmService, AnthropicLlmService, OllamaLlmService};
 pub use rate_limit::TokenBucket;
 pub use retry::{RetryConfig, with_retry, is_retryable_status};
-pub use request::EnhancedLlmRequest;
+pub use request::{encode_base64, EnhancedLlmRequest};
 pub use response::LlmResponseMeta;
 
 use std::sync::Arc;
@@ -53,6 +53,7 @@ mod tests {
                 temperature: None,
                 max_tokens: None,
                 json_mode: false,
+                images: Vec::new(),
             }).await;
             assert!(res.is_err() || provider == "mock" || provider == "unknown");
         }

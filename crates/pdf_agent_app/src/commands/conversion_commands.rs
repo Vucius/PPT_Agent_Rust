@@ -19,12 +19,20 @@ pub fn start_conversion_cmd(
         Ok(provider) => {
             let provider_arc = Arc::new(provider);
             let mut registry = pdf_agent_core::context::ServiceRegistry::new();
-            
-            let ocr_predictor = Arc::new(pdf_agent_inference::predictors::OcrPredictor::new());
+
+            let model_manager = Arc::new(pdf_agent_inference::ModelManager::from_config(
+                config.models.clone(),
+            ));
+
+            let ocr_predictor = Arc::new(pdf_agent_inference::predictors::OcrPredictor::with_manager(
+                model_manager.clone(),
+            ));
             let ocr_service = Arc::new(pdf_agent_core::providers::traits::OcrService::new(ocr_predictor));
             registry.register(ocr_service);
 
-            let layout_predictor = Arc::new(pdf_agent_inference::predictors::LayoutPredictor::new());
+            let layout_predictor = Arc::new(
+                pdf_agent_inference::predictors::LayoutPredictor::with_manager(model_manager),
+            );
             let layout_service = Arc::new(pdf_agent_core::providers::traits::LayoutService::new(layout_predictor));
             registry.register(layout_service);
 

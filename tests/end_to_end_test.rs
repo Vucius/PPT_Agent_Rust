@@ -42,7 +42,7 @@ impl DocumentProvider for MockDocumentProvider {
             .map(|(i, t)| {
                 let y = (i as f64) * 20.0 + 10.0;
                 let span = Span::new(t.clone(), "Helvetica".to_string(), 12.0, BBox::new(10.0, y, 200.0, y + 15.0), vec![]);
-                Line::new(BBox::new(10.0, y, 200.0, y + 15.0), vec![span])
+                Line::new(vec![span], BBox::new(10.0, y, 200.0, y + 15.0))
             })
             .collect();
         Ok(lines)

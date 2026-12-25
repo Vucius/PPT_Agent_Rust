@@ -18,6 +18,7 @@ pub fn build_math_fix_prompt(
         temperature: Some(0.1),
         max_tokens: Some(512),
         json_mode: false,
+        images: Vec::new(),
     }
 }
 

@@ -1,6 +1,8 @@
 use crate::app::App;
 use crate::message::Message;
+use crate::state::preview_state::{markdown_scroll_id, pdf_scroll_id};
 use crate::state::MainState;
+use iced::widget::scrollable::{self, RelativeOffset};
 use iced::Command;
 
 /// Maximum number of versions kept in the undo/redo history stack.
@@ -50,11 +52,24 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
                     app.current_page_index = page_index;
                     app.is_loading_image = true;
                     app.image_error = None;
-                    return crate::commands::file_commands::render_page_cmd(
+                    app.preview.pdf_scroll_offset = 0.0;
+                    app.preview.markdown_scroll_offset = 0.0;
+
+                    let render_cmd = crate::commands::file_commands::render_page_cmd(
                         path.clone(),
                         page_index,
-                        150,
+                        app.config.models.dpi_preview.max(120),
                     );
+                    let snap_pdf =
+                        scrollable::snap_to(pdf_scroll_id(), RelativeOffset { x: 0.0, y: 0.0 });
+                    if app.preview.sync_enabled || app.preview.page_scope_only {
+                        let snap_md = scrollable::snap_to(
+                            markdown_scroll_id(),
+                            RelativeOffset { x: 0.0, y: 0.0 },
+                        );
+                        return Command::batch(vec![render_cmd, snap_pdf, snap_md]);
+                    }
+                    return Command::batch(vec![render_cmd, snap_pdf]);
                 }
             }
             Command::none()
@@ -71,6 +86,48 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         Message::PageImageLoadFailed(err) => {
             app.is_loading_image = false;
             app.image_error = Some(err);
+            Command::none()
+        }
+
+        Message::PdfScrolled(viewport) => {
+            let y = viewport.relative_offset().y.clamp(0.0, 1.0);
+            app.preview.pdf_scroll_offset = y;
+            if app.preview.sync_enabled && (y - app.preview.markdown_scroll_offset).abs() > 0.02 {
+                app.preview.markdown_scroll_offset = y;
+                return scrollable::snap_to(markdown_scroll_id(), RelativeOffset { x: 0.0, y });
+            }
+            Command::none()
+        }
+
+        Message::MarkdownScrolled(viewport) => {
+            let y = viewport.relative_offset().y.clamp(0.0, 1.0);
+            app.preview.markdown_scroll_offset = y;
+            if app.preview.sync_enabled && (y - app.preview.pdf_scroll_offset).abs() > 0.02 {
+                app.preview.pdf_scroll_offset = y;
+                return scrollable::snap_to(pdf_scroll_id(), RelativeOffset { x: 0.0, y });
+            }
+            Command::none()
+        }
+
+        Message::ToggleSyncScroll => {
+            app.preview.sync_enabled = !app.preview.sync_enabled;
+            Command::none()
+        }
+
+        Message::TogglePageMarkdownScope => {
+            app.preview.page_scope_only = !app.preview.page_scope_only;
+            Command::none()
+        }
+
+        Message::JumpNextReviewBlock => {
+            if let MainState::Converted { document, .. } = &app.main_state {
+                if let Some((next_id, target_page, ratio_y)) =
+                    find_next_review_block(document, app.selected_block_id.as_deref())
+                {
+                    app.selected_block_id = Some(next_id);
+                    return sync_to_block_position(app, target_page, ratio_y);
+                }
+            }
             Command::none()
         }
 
@@ -157,7 +214,7 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             if let Some(ref path) = app.current_file_path {
                 app.main_state = MainState::PdfLoaded {
                     file_path: path.clone(),
-                    page_count: 0,
+                    page_count: app.total_pages,
                 };
             } else {
                 app.main_state = MainState::Empty;
@@ -172,9 +229,15 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         }
 
         Message::SubmitFeedbackClicked => {
+            if app.preview.is_patching {
+                return Command::none();
+            }
             if let Some(ref block_id) = app.selected_block_id {
                 if let MainState::Converted { document, .. } = &app.main_state {
+                    app.preview.is_patching = true;
+                    app.image_error = None;
                     let cmd = crate::commands::llm_commands::submit_feedback_cmd(
+                        app.current_file_path.clone(),
                         document.clone(),
                         block_id.clone(),
                         app.feedback_input.clone(),
@@ -189,13 +252,14 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         }
 
         Message::LlmFeedbackResult(result) => {
+            app.preview.is_patching = false;
             match result {
-                Ok((new_markdown, document_clone)) => {
-                    app.patch_preview = Some(new_markdown);
+                Ok((new_markdown, document_clone, total_used)) => {
+                    app.preview.tokens_used_today = total_used;
+                    app.patch_preview = Some(new_markdown.clone());
                     app.diff_mode = true;
                     app.history.truncate(app.history_index + 1);
-                    app.history
-                        .push((document_clone, app.patch_preview.clone().unwrap()));
+                    app.history.push((document_clone, new_markdown));
 
                     // Enforce max history depth (ui-interaction-spec §6.3)
                     while app.history.len() > MAX_HISTORY_DEPTH {
@@ -213,7 +277,22 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
         }
 
         Message::BlockSelected(id_opt) => {
-            app.selected_block_id = id_opt;
+            app.selected_block_id = id_opt.clone();
+            if let Some(ref block_id) = id_opt {
+                let target_loc = if let MainState::Converted { document, .. } = &app.main_state {
+                    document.find_block_location(block_id).map(|(p_idx, page, _, b, _)| {
+                        let ratio = (((b.bbox.y0 + b.bbox.y1) * 0.5) / page.height.max(1.0))
+                            .clamp(0.0, 1.0) as f32;
+                        (p_idx, ratio)
+                    })
+                } else {
+                    None
+                };
+
+                if let Some((target_page, ratio_y)) = target_loc {
+                    return sync_to_block_position(app, target_page, ratio_y);
+                }
+            }
             Command::none()
         }
 
@@ -384,5 +463,135 @@ pub fn handle_message(app: &mut App, message: Message) -> Command<Message> {
             }
             Command::none()
         }
+    }
+}
+
+fn sync_to_block_position(app: &mut App, target_page: usize, ratio_y: f32) -> Command<Message> {
+    let clamped_y = ratio_y.clamp(0.0, 1.0);
+    app.preview.pdf_scroll_offset = clamped_y;
+
+    let snap_pdf = scrollable::snap_to(
+        pdf_scroll_id(),
+        RelativeOffset {
+            x: 0.0,
+            y: clamped_y,
+        },
+    );
+
+    let mut cmds = vec![snap_pdf];
+    if app.preview.sync_enabled {
+        app.preview.markdown_scroll_offset = clamped_y;
+        cmds.push(scrollable::snap_to(
+            markdown_scroll_id(),
+            RelativeOffset {
+                x: 0.0,
+                y: clamped_y,
+            },
+        ));
+    }
+
+    if target_page != app.current_page_index && target_page < app.total_pages {
+        if let Some(ref path) = app.current_file_path {
+            app.current_page_index = target_page;
+            app.is_loading_image = true;
+            app.image_error = None;
+            cmds.insert(
+                0,
+                crate::commands::file_commands::render_page_cmd(
+                    path.clone(),
+                    target_page,
+                    app.config.models.dpi_preview.max(120),
+                ),
+            );
+        }
+    }
+
+    Command::batch(cmds)
+}
+
+/// Finds the next block flagged with `needs_review == true` after `current_id` (wrapping around).
+fn find_next_review_block(
+    document: &pdf_agent_core::schema::document::Document,
+    current_id: Option<&str>,
+) -> Option<(String, usize, f32)> {
+    let candidates: Vec<(String, usize, f32)> = document
+        .pages
+        .iter()
+        .flat_map(|page| {
+            let h = page.height.max(1.0);
+            page.blocks
+                .iter()
+                .filter(|b| b.needs_review)
+                .map(move |b| {
+                    let ratio = (((b.bbox.y0 + b.bbox.y1) * 0.5) / h).clamp(0.0, 1.0) as f32;
+                    (b.id.clone(), page.index, ratio)
+                })
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    if let Some(curr) = current_id {
+        if let Some(pos) = candidates.iter().position(|(id, _, _)| id == curr) {
+            return candidates.get((pos + 1) % candidates.len()).cloned();
+        }
+    }
+
+    candidates.first().cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pdf_agent_core::schema::{
+        bbox::BBox, block::Block, block_type::BlockType, document::Document, page::Page,
+    };
+
+    #[test]
+    fn test_find_next_review_block_cycles() {
+        let b0 = Block::new(
+            "p0_b0".to_string(),
+            BBox::new(0.0, 50.0, 100.0, 90.0),
+            BlockType::Text,
+            "ok".to_string(),
+            vec![],
+        );
+        let b1 = Block::new(
+            "p0_b1".to_string(),
+            BBox::new(0.0, 200.0, 100.0, 260.0),
+            BlockType::Table,
+            "low1".to_string(),
+            vec![],
+        )
+        .with_needs_review(true);
+        let b2 = Block::new(
+            "p1_b0".to_string(),
+            BBox::new(0.0, 400.0, 100.0, 500.0),
+            BlockType::Equation,
+            "low2".to_string(),
+            vec![],
+        )
+        .with_needs_review(true);
+
+        let doc = Document::new(
+            "t.pdf".to_string(),
+            vec![
+                Page::new(0, 600.0, 800.0, vec![b0, b1]),
+                Page::new(1, 600.0, 800.0, vec![b2]),
+            ],
+        );
+
+        let first = find_next_review_block(&doc, None).expect("first");
+        assert_eq!(first.0, "p0_b1");
+        assert_eq!(first.1, 0);
+
+        let second = find_next_review_block(&doc, Some("p0_b1")).expect("second");
+        assert_eq!(second.0, "p1_b0");
+        assert_eq!(second.1, 1);
+
+        let wrapped = find_next_review_block(&doc, Some("p1_b0")).expect("wrapped");
+        assert_eq!(wrapped.0, "p0_b1");
     }
 }

@@ -23,16 +23,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Loading PDF: {:?}", args.input);
     let provider = PdfProvider::open(&args.input)?;
 
+    let config = PipelineConfig::default();
+    let model_manager = std::sync::Arc::new(pdf_agent_inference::ModelManager::from_config(
+        config.models.clone(),
+    ));
+
     let mut registry = ServiceRegistry::new();
-    let ocr_predictor = std::sync::Arc::new(pdf_agent_inference::predictors::OcrPredictor::new());
+    let ocr_predictor = std::sync::Arc::new(
+        pdf_agent_inference::predictors::OcrPredictor::with_manager(model_manager.clone()),
+    );
     let ocr_service = std::sync::Arc::new(pdf_agent_core::providers::traits::OcrService::new(ocr_predictor));
     registry.register(ocr_service);
 
-    let layout_predictor = std::sync::Arc::new(pdf_agent_inference::predictors::LayoutPredictor::new());
+    let layout_predictor = std::sync::Arc::new(
+        pdf_agent_inference::predictors::LayoutPredictor::with_manager(model_manager),
+    );
     let layout_service = std::sync::Arc::new(pdf_agent_core::providers::traits::LayoutService::new(layout_predictor));
     registry.register(layout_service);
 
-    let ctx = PipelineContext::new(PipelineConfig::default(), registry);
+    let ctx = PipelineContext::new(config, registry);
 
     let cancel_token = CancelToken::new();
     let converter = PdfConverter::new();

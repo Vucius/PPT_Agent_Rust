@@ -35,14 +35,20 @@ impl LlmService for GeminiLlmService {
             format!("{}/v1beta/models/{}:generateContent?key={}", base, self.model_name, self.api_key)
         };
 
+        let mut parts = vec![json!({ "text": request.user_prompt })];
+        for img in &request.images {
+            parts.push(json!({
+                "inline_data": {
+                    "mime_type": img.mime_type,
+                    "data": img.data_base64
+                }
+            }));
+        }
+
         let mut body = json!({
             "contents": [
                 {
-                    "parts": [
-                        {
-                            "text": request.user_prompt
-                        }
-                    ]
+                    "parts": parts
                 }
             ]
         });
@@ -70,7 +76,7 @@ impl LlmService for GeminiLlmService {
             config["responseMimeType"] = json!("application/json");
         }
 
-        if !config.as_object().unwrap().is_empty() {
+        if config.as_object().map_or(false, |obj| !obj.is_empty()) {
             body["generationConfig"] = config;
         }
 

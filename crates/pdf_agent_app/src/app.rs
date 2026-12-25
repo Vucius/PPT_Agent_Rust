@@ -1,6 +1,6 @@
 use crate::message::{Message, Route};
 use crate::screens::{main_tab, settings_tab};
-use crate::state::MainState;
+use crate::state::{MainState, PreviewState};
 use iced::widget::{button, column, row, Space};
 use iced::{executor, Application, Command, Element, Length, Subscription, Theme};
 use pdf_agent_core::pipeline::job_event::JobEvent;
@@ -29,6 +29,7 @@ pub struct App {
     pub history_index: usize,
     pub config: pdf_agent_core::config::PipelineConfig,
     pub api_key: String,
+    pub preview: PreviewState,
 }
 
 impl Application for App {
@@ -42,6 +43,14 @@ impl Application for App {
         let api_key = pdf_agent_storage::KeyringStore::new()
             .get_api_key(&config.llm.provider)
             .unwrap_or_default();
+        let mut preview = PreviewState::default();
+        if let Ok(db) = pdf_agent_storage::DbConnection::open("pdf_agent.db") {
+            let today = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| format!("day_{}", d.as_secs() / 86400))
+                .unwrap_or_else(|_| "today".to_string());
+            preview.tokens_used_today = db.get_tokens_used(&today).unwrap_or(0);
+        }
         (
             Self {
                 route: Route::Main,
@@ -63,6 +72,7 @@ impl Application for App {
                 history_index: 0,
                 config,
                 api_key,
+                preview,
             },
             Command::none(),
         )
@@ -109,6 +119,7 @@ impl Application for App {
                 self.history_index,
                 self.history.len(),
                 &self.config,
+                &self.preview,
             ),
             Route::Settings => settings_tab::view(&self.config, &self.api_key),
         };

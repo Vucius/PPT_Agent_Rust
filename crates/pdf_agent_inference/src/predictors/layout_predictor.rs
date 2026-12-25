@@ -1,46 +1,32 @@
+use crate::image_preprocess::{decode_page_image, normalize_to_nchw};
+use crate::model_manager::ModelManager;
+use crate::postprocess::{extract_layout_boxes_from_detector, extract_layout_boxes_from_segmap};
+use crate::types::layout_box::class_label_to_block_type;
+use ort::value::Value;
+use pdf_agent_core::config::ModelConfig;
 use pdf_agent_core::providers::traits::LayoutProvider;
+use pdf_agent_core::schema::bbox::BBox;
 use pdf_agent_core::schema::block::Block;
 use pdf_agent_core::schema::block_type::BlockType;
-use pdf_agent_core::schema::bbox::BBox;
-use std::sync::Mutex;
-use std::path::Path;
-use ort::session::Session;
-use ort::value::Value;
-use ndarray::Array4;
+use std::sync::Arc;
 
 pub struct LayoutPredictor {
-    session: Mutex<Option<Session>>,
+    manager: Arc<ModelManager>,
 }
 
 impl LayoutPredictor {
     pub fn new() -> Self {
+        Self::with_config(ModelConfig::default())
+    }
+
+    pub fn with_config(config: ModelConfig) -> Self {
         Self {
-            session: Mutex::new(None),
+            manager: Arc::new(ModelManager::from_config(config)),
         }
     }
 
-    fn init_session(&self) -> pdf_agent_core::Result<()> {
-        let mut lock = self.session.lock().unwrap();
-        if lock.is_none() {
-            let model_path = Path::new("models/layout/model.onnx");
-            if model_path.exists() {
-                println!("Loading ONNX layout model from {:?}", model_path);
-                match Session::builder()
-                    .and_then(|mut b| b.commit_from_file(model_path))
-                {
-                    Ok(sess) => {
-                        *lock = Some(sess);
-                        println!("ONNX layout model loaded successfully!");
-                    }
-                    Err(e) => {
-                        return Err(pdf_agent_core::error::Error::Inference(format!("Failed to load ONNX layout model: {:?}", e)));
-                    }
-                }
-            } else {
-                return Err(pdf_agent_core::error::Error::Inference("ONNX layout model file not found".to_string()));
-            }
-        }
-        Ok(())
+    pub fn with_manager(manager: Arc<ModelManager>) -> Self {
+        Self { manager }
     }
 }
 
@@ -51,125 +37,103 @@ impl Default for LayoutPredictor {
 }
 
 impl LayoutProvider for LayoutPredictor {
-    fn detect_layout(&self, page_image: &[u8], width: u32, height: u32) -> pdf_agent_core::Result<Vec<Block>> {
-        if self.init_session().is_err() {
-            return Ok(vec![]);
-        }
+    fn detect_layout(
+        &self,
+        page_image: &[u8],
+        width: u32,
+        height: u32,
+    ) -> pdf_agent_core::Result<Vec<Block>> {
+        let mut lock = match self.manager.get_layout_session() {
+            Ok(guard) => guard,
+            Err(_) => return Ok(vec![]),
+        };
 
-        let mut lock = self.session.lock().unwrap();
-        let session = match &mut *lock {
-            Some(sess) => sess,
+        let (session, loaded_path) = match &mut *lock {
+            Some(pair) => pair,
             None => return Ok(vec![]),
         };
 
-        // 1. Preprocess image
-        // Parse raw bytes (RGBA or RGB) into image::RgbImage
-        let img = match image::load_from_memory(page_image) {
-            Ok(d) => d.to_rgb8(),
-            Err(e) => return Err(pdf_agent_core::error::Error::Inference(format!("Failed to parse image: {}", e))),
+        let img = decode_page_image(page_image, width, height)
+            .map_err(|e| pdf_agent_core::error::Error::Inference(e.to_string()))?;
+
+        // Lightweight PP-DocLayout / PicoDet / RT-DETR models typically expect 640x640,
+        // while legacy SegFormer layout models expect 1024x1024.
+        let is_lightweight_det = loaded_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.contains("pp_doclayout") || n.contains("yolo") || n.contains("picodet"))
+            .unwrap_or(false);
+        let (target_h, target_w) = if is_lightweight_det {
+            (640u32, 640u32)
+        } else {
+            (1024u32, 1024u32)
         };
 
-        // Resize image to model expected input (e.g., 1024x1024 or 384x384. Segformer layout is typically 1024x1024)
-        let resized = image::imageops::resize(&img, 1024, 1024, image::imageops::FilterType::Triangle);
-        
-        // Normalize pixels to ImageNet mean/std (as used by Segformer)
-        let mut input_array = Array4::<f32>::zeros((1, 3, 1024, 1024));
-        for y in 0..1024 {
-            for x in 0..1024 {
-                let pixel = resized.get_pixel(x, y);
-                input_array[[0, 0, y as usize, x as usize]] = ((pixel[0] as f32 / 255.0) - 0.485) / 0.229;
-                input_array[[0, 1, y as usize, x as usize]] = ((pixel[1] as f32 / 255.0) - 0.456) / 0.224;
-                input_array[[0, 2, y as usize, x as usize]] = ((pixel[2] as f32 / 255.0) - 0.406) / 0.225;
-            }
-        }
+        let input_array = normalize_to_nchw(&img, target_h, target_w);
+        let input_value = Value::from_array(input_array).map_err(|e| {
+            pdf_agent_core::error::Error::Inference(format!("Failed to create layout tensor: {:?}", e))
+        })?;
 
-        // 2. Run inference
-        let input_value = match Value::from_array(input_array) {
-            Ok(v) => v,
-            Err(e) => return Err(pdf_agent_core::error::Error::Inference(format!("Failed to create input tensor: {:?}", e))),
-        };
+        let outputs = session.run(ort::inputs![input_value]).map_err(|e| {
+            pdf_agent_core::error::Error::Inference(format!("ONNX layout run failed: {:?}", e))
+        })?;
 
-        let outputs = match session.run(ort::inputs![input_value]) {
-            Ok(o) => o,
-            Err(e) => return Err(pdf_agent_core::error::Error::Inference(format!("ONNX inference run failed: {:?}", e))),
-        };
+        let output_tensor = outputs[0].try_extract_tensor::<f32>().map_err(|e| {
+            pdf_agent_core::error::Error::Inference(format!("Failed to extract layout output: {:?}", e))
+        })?;
 
-        let output_tensor = match outputs[0].try_extract_tensor::<f32>() {
-            Ok(t) => t,
-            Err(e) => return Err(pdf_agent_core::error::Error::Inference(format!("Failed to extract output tensor: {:?}", e))),
-        };
+        let shape_slice: &[i64] = &*output_tensor.0;
+        let data: &[f32] = output_tensor.1;
 
-        // 3. Postprocess outputs (connected components or thresholding)
-        // For Surya layout, output shape is typically [1, num_classes, 256, 256] or similar.
-        let shape = &output_tensor.0;
-        let data = output_tensor.1;
-        
-        let shape_slice: &[i64] = &*shape;
-        println!("ONNX Layout Output shape: {:?}", shape_slice);
+        let score_thresh = self.manager.config().layout_score_threshold;
+        let low_conf_thresh = self.manager.config().low_confidence_threshold;
+        let page_w = width.max(1) as f64;
+        let page_h = height.max(1) as f64;
 
-        // Extract layout blocks from the segformer output
-        let mut blocks = Vec::new();
-        
-        if shape_slice.len() >= 4 && shape_slice[1] > 1 {
+        let layout_boxes = if shape_slice.len() >= 4 && shape_slice[1] > 1 {
             let num_classes = shape_slice[1] as usize;
             let out_h = shape_slice[2] as usize;
             let out_w = shape_slice[3] as usize;
-            
-            // To avoid too many blocks, we'll use a relatively fine grid to find contiguous regions,
-            // or we can simply extract grid cells as blocks and let the document builder merge them.
-            // For now, let's extract coarse blocks using a 32x32 grid.
-            let grid_size = 32;
-            let step_h = out_h / grid_size;
-            let step_w = out_w / grid_size;
-            
-            for gh in 0..grid_size {
-                for gw in 0..grid_size {
-                    // Sample center of grid cell
-                    let cy = gh * step_h + step_h / 2;
-                    let cx = gw * step_w + step_w / 2;
-                    
-                    let mut max_val = -1e9;
-                    let mut argmax_class = 0;
-                    
-                    for c in 0..num_classes {
-                        let idx = c * out_h * out_w + cy * out_w + cx;
-                        let val = data[idx];
-                        if val > max_val {
-                            max_val = val;
-                            argmax_class = c;
-                        }
-                    }
-                    
-                    // {0: 'Blank', 1: 'Caption', 2: 'Footnote', 3: 'Formula', 4: 'List-item', 
-                    //  5: 'Page-footer', 6: 'Page-header', 7: 'Picture', 8: 'Section-header', 
-                    //  9: 'Table', 10: 'Text', 11: 'Title'}
-                    if argmax_class > 0 && max_val > 0.0 { // not Blank
-                        let block_type = match argmax_class {
-                            4 => BlockType::ListItem,
-                            7 => BlockType::Image,
-                            8 | 11 => BlockType::Heading1,
-                            9 => BlockType::Table,
-                            _ => BlockType::Text, // Caption, Footnote, Formula, Page-footer, Page-header, Text
-                        };
-                        
-                        let x0 = (gw as f64 / grid_size as f64) * width as f64;
-                        let y0 = (gh as f64 / grid_size as f64) * height as f64;
-                        let x1 = ((gw + 1) as f64 / grid_size as f64) * width as f64;
-                        let y1 = ((gh + 1) as f64 / grid_size as f64) * height as f64;
-                        
-                        let id = format!("p_layout_g{}_{}", gh, gw);
-                        blocks.push(Block::new(
-                            id,
-                            BBox::new(x0, y0, x1, y1),
-                            block_type,
-                            "".to_string(), // Text will be filled by OCR later if empty
-                            vec![],
-                        ));
-                    }
-                }
+            extract_layout_boxes_from_segmap(
+                data,
+                num_classes,
+                out_h,
+                out_w,
+                page_w,
+                page_h,
+                score_thresh,
+            )
+        } else {
+            extract_layout_boxes_from_detector(
+                data,
+                shape_slice,
+                page_w,
+                page_h,
+                target_w as f64,
+                target_h as f64,
+                score_thresh,
+            )
+        };
+
+        let mut blocks = Vec::with_capacity(layout_boxes.len());
+        for (idx, lbox) in layout_boxes.into_iter().enumerate() {
+            let block_type = class_label_to_block_type(&lbox.class_name);
+            if block_type == BlockType::Unknown {
+                continue;
             }
+            let needs_review = lbox.confidence < low_conf_thresh;
+            let block = Block::new(
+                format!("p_layout_b{}", idx),
+                BBox::new(lbox.x0, lbox.y0, lbox.x1, lbox.y1),
+                block_type,
+                String::new(),
+                vec![],
+            )
+            .with_confidence(lbox.confidence)
+            .with_needs_review(needs_review);
+            blocks.push(block);
         }
-        
+
         Ok(blocks)
     }
 }

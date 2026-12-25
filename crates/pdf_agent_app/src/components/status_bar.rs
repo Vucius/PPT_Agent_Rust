@@ -36,7 +36,9 @@ pub fn view<'a>(
     state: &'a MainState,
     ocr_mode: &'a str,
     output_format: &'a str,
+    tokens_used_today: i64,
     daily_limit: i64,
+    sync_enabled: bool,
 ) -> Element<'a, Message> {
     let dot_color = status_color(state);
     let label = status_label(state);
@@ -54,9 +56,17 @@ pub fn view<'a>(
         .size(12)
         .style(Color::from_rgb(0.6, 0.6, 0.65));
 
-    let quota_label = text(format!("Quota: 0/{}", format_limit(daily_limit)))
+    let sync_label = text(format!("Sync: {}", if sync_enabled { "ON" } else { "OFF" }))
         .size(12)
         .style(Color::from_rgb(0.6, 0.6, 0.65));
+
+    let quota_label = text(format!(
+        "Quota: {}/{}",
+        format_limit(tokens_used_today),
+        format_limit(daily_limit)
+    ))
+    .size(12)
+    .style(Color::from_rgb(0.6, 0.6, 0.65));
 
     let bar = row![
         Space::with_width(8),
@@ -71,6 +81,10 @@ pub fn view<'a>(
         separator.clone(),
         Space::with_width(12),
         format_label,
+        Space::with_width(12),
+        separator.clone(),
+        Space::with_width(12),
+        sync_label,
         Space::with_width(12),
         separator,
         Space::with_width(12),

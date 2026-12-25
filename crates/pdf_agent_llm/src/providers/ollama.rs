@@ -37,10 +37,19 @@ impl LlmService for OllamaLlmService {
                 "content": system
             }));
         }
-        messages.push(json!({
+        let mut user_msg = json!({
             "role": "user",
             "content": request.user_prompt
-        }));
+        });
+        if !request.images.is_empty() {
+            let imgs: Vec<&str> = request
+                .images
+                .iter()
+                .map(|img| img.data_base64.as_str())
+                .collect();
+            user_msg["images"] = json!(imgs);
+        }
+        messages.push(user_msg);
 
         let mut body = json!({
             "model": self.model_name,
@@ -57,7 +66,7 @@ impl LlmService for OllamaLlmService {
             options["num_predict"] = json!(tokens);
         }
 
-        if !options.as_object().unwrap().is_empty() {
+        if options.as_object().map_or(false, |obj| !obj.is_empty()) {
             body["options"] = options;
         }
 

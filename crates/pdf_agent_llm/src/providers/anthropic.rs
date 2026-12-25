@@ -32,13 +32,34 @@ impl LlmService for AnthropicLlmService {
             format!("{}/messages", base)
         };
 
+        let user_content = if request.images.is_empty() {
+            json!(request.user_prompt)
+        } else {
+            let mut blocks = Vec::with_capacity(request.images.len() + 1);
+            for img in &request.images {
+                blocks.push(json!({
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": img.mime_type,
+                        "data": img.data_base64
+                    }
+                }));
+            }
+            blocks.push(json!({
+                "type": "text",
+                "text": request.user_prompt
+            }));
+            json!(blocks)
+        };
+
         let mut body = json!({
             "model": self.model_name,
             "max_tokens": request.max_tokens.unwrap_or(2048),
             "messages": [
                 {
                     "role": "user",
-                    "content": request.user_prompt
+                    "content": user_content
                 }
             ]
         });

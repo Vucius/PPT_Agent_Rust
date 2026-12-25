@@ -20,6 +20,7 @@ pub fn build_table_merge_prompt(
         temperature: Some(0.1),
         max_tokens: Some(4096),
         json_mode: true,
+        images: Vec::new(),
     }
 }
 

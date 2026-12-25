@@ -108,9 +108,24 @@
 
 ---
 
-## 6. 待研判决策项
+## 6. 已收敛决策与落地进展（分支 `feat/core-pipeline-refinement`）
 
-1. **项目最终定位**：聚焦「PDF → Markdown/JSON 精修桌面工作台」，还是正式加入「PDF/Markdown → PPTX」产品主线？
-2. **许可证选择**：`Apache-2.0` / `MIT` 还是继续保留 `CC BY-NC-SA 4.0`？
-3. **默认离线 OCR/Layout 引擎**：是否切向 `oar-ocr` / `PP-DocLayout + PP-OCRv5/v6`（Apache 2.0，轻量 CPU）+ 可选 VLM Sidecar？
-4. **本地多余模型文件**：是否清理 `models/` 中旧版 `.onnx.data` 及 `model.safetensors` 等大文件（共约 2.72 GB）？
+对照项目最初目标（**高性能、低内存 `<300 MB`、零外部重运行时的跨平台 PDF → Markdown/JSON 转换与人机校对桌面工作台**），已明确排除偏离目标的伪需求并落地核心三步主线：
+
+### 6.1 明确剔除的偏离项
+1. **不做 PPTX 生成支线**：确认项目本质为 PDF 解析与精修工作台，不引入无关的 `pptx_export` / `slide_planner`。
+2. **不做整页 VLM Sidecar 解析进程**：不依赖外部 `vLLM` / Python 服务跑整页解析，避免破坏 `Page → Block → Line (BBox)` 细粒度坐标树与低内存单机定位；多模态能力严格聚焦于**用户点选单个疑难 Block 的局部截图修补**。
+3. **冻结破坏性框架追新升级**：保持 `iced 0.12` 稳定 UI 架构，不引入臃肿第三方重封装依赖。
+
+### 6.2 已落地的三阶段核心改造
+- [x] **① 轻量 ONNX（Layout + OCR）替换与正规后处理**
+  - 修复 `PageImage`（PDFium 原始 RGBA 像素流）被误当作 PNG/JPEG 调用 `image::load_from_memory` 的致命解码缺陷（`crates/pdf_agent_inference/src/image_preprocess.rs`）。
+  - 新增 `crates/pdf_agent_inference/src/postprocess.rs`，实现目标检测框解析（支持 `PP-DocLayout` / YOLO `[N, 6]` 与 `[1, 4+C, N]`）、连通域 BFS + NMS（替代原 `32×32` 与 `40×40` 网格中心点采样）、DBNet 概率图 Unclip 扩边，以及 `PP-OCRv5` 单次前向 CTC Greedy 解码（彻底移除原 `1.1 GB` 无 KV Cache 的自回归 Encoder-Decoder 循环）。
+  - 升级 `ModelConfig` 与 `ModelManager` 支持环境变量、系统标准应用数据目录与本地 `models/` 多级回退查找，并在 OCR 完成后自动释放识别模型显存（`lazy_unload_ocr = true`）。
+- [x] **② 补齐原生文本乱码/覆盖率降级判定与局部区域裁剪推理**
+  - 新增 `crates/pdf_agent_core/src/builders/quality_checker.rs` 并增强 `text_normalizer.rs`，实现 **字体编码/PUA 乱码率、原生文本行异常重叠率、96 DPI 版面覆盖率（`< 25%`）** 三级质量门控。
+  - 在 `DocumentProvider::render_region`、`OcrBuilder::build_region_ocr_lines` 与 `TextDocumentBuilder` 中打通 `ocr_mode`（`auto / always / never`）、`PageRange` 页码过滤、统一 PDF 点坐标归一化，以及**图文混排页对未覆盖扫描块（如内嵌扫描表格/公式）的局部 192 DPI 裁剪 OCR**，并在 `PdfProvider` 接入 `PageCache`（LRU）避免同页多次裁剪重复光栅化。
+  - 为 `Block` 引入 `confidence` 与 `needs_review` 低置信度标记并在管道全程传递。
+- [x] **③ 打磨双栏同步与局部 Block 多模态 Patch 闭环**
+  - 在 `LlmRequest` 与四大供应商（OpenAI、Gemini、Anthropic、Ollama）全面支持多模态图像附件（纯 Rust RFC 4648 Base64 + `pdf_agent_pdf::encode_page_image_png`，零新增外部 crate）；提交 Block 修复反馈时自动裁剪原 PDF 对应区域的 192 DPI 图像随上下文一并发送，并校验/扣减每日 Token 配额。
+  - 打通 `PreviewState` 双向比例同步滚动（`pdf_scroll` ↔ `markdown_scroll`）、页级/全文 Markdown 作用域切换、PDF 预览图上低置信度块（琥珀色框）与当前选中块（蓝色框）实时像素叠加高亮、“一键跳转下一处待复核低置信度块”以及多字节 UTF-8（中文）安全截断。

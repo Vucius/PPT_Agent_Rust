@@ -1,3 +1,4 @@
+use iced::widget::scrollable::Viewport;
 use pdf_agent_core::pipeline::job_event::JobProgress;
 use std::path::PathBuf;
 
@@ -29,12 +30,19 @@ pub enum Message {
     PageChanged(usize),
     PageImageLoaded { page_index: usize, image: pdf_agent_core::providers::traits::PageImage },
     PageImageLoadFailed(String),
+    PdfScrolled(Viewport),
+    MarkdownScrolled(Viewport),
+    ToggleSyncScroll,
+    TogglePageMarkdownScope,
+    JumpNextReviewBlock,
     BlockSelected(Option<String>),
     UndoClicked,
     RedoClicked,
     AcceptPatchClicked,
     RejectPatchClicked,
-    LlmFeedbackResult(std::result::Result<(String, pdf_agent_core::schema::document::Document), String>),
+    LlmFeedbackResult(
+        std::result::Result<(String, pdf_agent_core::schema::document::Document, i64), String>,
+    ),
     OcrModeChanged(String),
     OutputFormatChanged(String),
     LlmProviderChanged(String),
