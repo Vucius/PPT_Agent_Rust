@@ -26,7 +26,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            os: macos-14
+            os: macos-latest
             platform: macos-arm64
             pdfium_archive: pdfium-mac-arm64.tgz
           - label: Windows x64
