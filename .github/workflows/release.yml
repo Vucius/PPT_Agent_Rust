@@ -1,0 +1,223 @@
+name: Release Desktop Client (macOS & Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version_label:
+        description: "Archive version label for manual build (e.g. dev or v0.1.0-rc1)"
+        required: false
+        default: "dev"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build & Package (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64
+            os: macos-14
+            platform: macos-arm64
+            pdfium_archive: pdfium-mac-arm64.tgz
+          - label: Windows x64
+            os: windows-latest
+            platform: windows-x64
+            pdfium_archive: pdfium-win-x64.tgz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="${{ github.event.inputs.version_label || 'dev' }}"
+          fi
+          CLEAN_VER="${VERSION#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "clean_version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.platform }}
+
+      - name: Cache ONNX Runtime static binary (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/ort.pyke.io
+          key: ort-macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ort-macos-
+
+      - name: Cache ONNX Runtime static binary (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\ort.pyke.io
+          key: ort-windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ort-windows-
+
+      - name: Build release binaries
+        run: cargo build --release --locked --workspace
+
+      - name: Package macOS client (.app bundle + CLI + PDFium)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          CLEAN_VER="${{ steps.meta.outputs.clean_version }}"
+          PDFIUM_TMP="${RUNNER_TEMP}/pdfium"
+          STAGE_DIR="${RUNNER_TEMP}/PPT_Agent_Rust-${VERSION}-${{ matrix.platform }}"
+          APP_BUNDLE="${STAGE_DIR}/PPT_Agent_Rust.app"
+          ARCHIVE_NAME="PPT_Agent_Rust-${VERSION}-${{ matrix.platform }}.zip"
+
+          mkdir -p "${PDFIUM_TMP}" "${APP_BUNDLE}/Contents/MacOS" "${STAGE_DIR}/models"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/${{ matrix.pdfium_archive }}" \
+            -o "${PDFIUM_TMP}/pdfium.tgz"
+          tar -xzf "${PDFIUM_TMP}/pdfium.tgz" -C "${PDFIUM_TMP}"
+          test -s "${PDFIUM_TMP}/lib/libpdfium.dylib"
+
+          # Assemble standard macOS .app bundle with PDFium next to the executable
+          cp target/release/pdf_agent_app "${APP_BUNDLE}/Contents/MacOS/pdf_agent_app"
+          cp "${PDFIUM_TMP}/lib/libpdfium.dylib" "${APP_BUNDLE}/Contents/MacOS/libpdfium.dylib"
+          chmod +x "${APP_BUNDLE}/Contents/MacOS/pdf_agent_app"
+
+          cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleDisplayName</key>
+            <string>PPT_Agent_Rust</string>
+            <key>CFBundleExecutable</key>
+            <string>pdf_agent_app</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.vucius.pdf-agent-rust</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>PPT_Agent_Rust</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${CLEAN_VER}</string>
+            <key>CFBundleVersion</key>
+            <string>${CLEAN_VER}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Also include standalone CLI + libpdfium.dylib + docs in the top folder
+          cp target/release/pdf_agent_cli "${STAGE_DIR}/pdf_agent_cli"
+          cp "${PDFIUM_TMP}/lib/libpdfium.dylib" "${STAGE_DIR}/libpdfium.dylib"
+          cp README.md LICENSE "${STAGE_DIR}/"
+          cp models/README.md "${STAGE_DIR}/models/README.md"
+          chmod +x "${STAGE_DIR}/pdf_agent_cli"
+
+          # Smoke-test packaged CLI binary
+          "${STAGE_DIR}/pdf_agent_cli" --help > /dev/null
+
+          mkdir -p dist
+          (cd "${RUNNER_TEMP}" && zip -r -y "${GITHUB_WORKSPACE}/dist/${ARCHIVE_NAME}" "PPT_Agent_Rust-${VERSION}-${{ matrix.platform }}")
+          ls -lh "dist/${ARCHIVE_NAME}"
+
+      - name: Package Windows client (EXE + CLI + PDFium)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          $platform = "${{ matrix.platform }}"
+          $pdfiumTmp = Join-Path $env:RUNNER_TEMP "pdfium"
+          $stageName = "PPT_Agent_Rust-$version-$platform"
+          $stageDir = Join-Path $env:RUNNER_TEMP $stageName
+          $archiveName = "$stageName.zip"
+
+          New-Item -ItemType Directory -Force -Path $pdfiumTmp, $stageDir, (Join-Path $stageDir "models"), "dist" | Out-Null
+
+          $pdfiumTgz = Join-Path $pdfiumTmp "pdfium.tgz"
+          curl.exe -fsSL --retry 3 `
+            "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/${{ matrix.pdfium_archive }}" `
+            -o $pdfiumTgz
+          tar.exe -xzf $pdfiumTgz -C $pdfiumTmp
+
+          $pdfiumDll = Join-Path $pdfiumTmp "bin\pdfium.dll"
+          if (-not (Test-Path $pdfiumDll)) {
+            throw "Expected pdfium.dll not found at $pdfiumDll"
+          }
+
+          Copy-Item "target\release\pdf_agent_app.exe" -Destination $stageDir
+          Copy-Item "target\release\pdf_agent_cli.exe" -Destination $stageDir
+          Copy-Item $pdfiumDll -Destination $stageDir
+          Copy-Item "README.md", "LICENSE" -Destination $stageDir
+          Copy-Item "models\README.md" -Destination (Join-Path $stageDir "models\README.md")
+
+          # Smoke-test packaged CLI binary
+          & (Join-Path $stageDir "pdf_agent_cli.exe") --help | Out-Null
+
+          $archivePath = Join-Path (Get-Location) "dist\$archiveName"
+          Compress-Archive -Path $stageDir -DestinationPath $archivePath -Force
+          Get-Item $archivePath | Format-Table Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download packaged artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/*.zip
+            release-assets/SHA256SUMS.txt

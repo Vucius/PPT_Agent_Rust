@@ -160,16 +160,14 @@ mod tests {
 
     #[test]
     fn test_model_config_candidates() {
+        let base = PathBuf::from("custom_models");
         let cfg = ModelConfig {
-            models_dir: Some("/tmp/custom_models".to_string()),
+            models_dir: Some(base.to_string_lossy().into_owned()),
             ..Default::default()
         };
         let candidates = cfg.layout_candidates();
-        assert_eq!(
-            candidates[0],
-            PathBuf::from("/tmp/custom_models/layout/pp_doclayout_s.onnx")
-        );
-        assert!(candidates.contains(&PathBuf::from("/tmp/custom_models/layout/pp_doclayout.onnx")));
-        assert!(candidates.contains(&PathBuf::from("/tmp/custom_models/layout/model.onnx")));
+        assert_eq!(candidates[0], base.join("layout/pp_doclayout_s.onnx"));
+        assert!(candidates.contains(&base.join("layout/pp_doclayout.onnx")));
+        assert!(candidates.contains(&base.join("layout/model.onnx")));
     }
 }
